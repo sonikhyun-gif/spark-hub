@@ -1,0 +1,329 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace SparkZip
+{
+    /// <summary>
+    /// "SparkZip.exe --selftest &lt;dir&gt;": end-to-end checks of every compress/extract path,
+    /// shell registration and the windows (with screenshots). Used by CI on a real Windows machine.
+    /// Exit code = number of failed checks.
+    /// </summary>
+    static class SelfTest
+    {
+        static StreamWriter _log;
+        static int _fail, _pass;
+
+        static void Log(string s) { _log.WriteLine(s); _log.Flush(); }
+
+        static void Check(string name, bool ok, string detail = null)
+        {
+            if (ok) _pass++; else _fail++;
+            Log((ok ? "PASS  " : "FAIL  ") + name + (detail != null && !ok ? "   -> " + detail.Replace("\r", " ").Replace("\n", " | ") : ""));
+        }
+
+        static void Try(string name, Action a)
+        {
+            try { a(); }
+            catch (Exception ex) { Check(name + " (exception)", false, ex.ToString()); }
+        }
+
+        static readonly Action<int, string> NoProgress = (p, f) => { };
+
+        public static int Run(string dir, string exe)
+        {
+            dir = Path.GetFullPath(dir);
+            if (Directory.Exists(dir)) Engine.TryDelete(dir);
+            Directory.CreateDirectory(dir);
+            _log = new StreamWriter(Path.Combine(dir, "selftest.log"), false, new UTF8Encoding(false));
+            Log("SparkZip self-test  " + DateTime.Now + "  7z: " + SevenZip.ExePath + "  exists=" + SevenZip.Available);
+            try
+            {
+                Try("names", Names);
+                string src = MakeSource(dir);
+                var inputs = new List<string> { Path.Combine(src, "한글 파일.txt"), Path.Combine(src, "sub"), Path.Combine(src, "space name.txt") };
+                foreach (CompressFormat f in Enum.GetValues(typeof(CompressFormat)))
+                {
+                    var fmt = f;
+                    Try("format " + fmt, () => FormatRoundTrip(dir, src, inputs, fmt));
+                }
+                Try("single folder", () => SingleFolder(dir, src));
+                Try("passwords", () => Passwords(dir, src, inputs));
+                Try("split volumes", () => Split(dir, src));
+                Try("batch volumes filter", () =>
+                {
+                    var v = Program.FirstVolumes(new List<string> { @"C:\a\x.part1.rar", @"C:\a\x.part2.rar", @"C:\a\y.7z.001", @"C:\a\y.7z.002", @"C:\a\z.zip" });
+                    Check("first volumes only", v.SequenceEqual(new[] { @"C:\a\x.part1.rar", @"C:\a\y.7z.001", @"C:\a\z.zip" }), string.Join(",", v));
+                });
+                Try("shell registration", () => Shell(exe));
+                Try("install", () => InstallTest(dir, exe));
+                Try("ui", () => UiSmoke(dir, src, inputs));
+                Try("cli batch", () => CliBatch(dir, src, exe));
+            }
+            catch (Exception ex) { Check("unexpected", false, ex.ToString()); }
+            Log("");
+            Log("RESULT: " + _pass + " passed, " + _fail + " failed");
+            _log.Dispose();
+            return _fail;
+        }
+
+        static void Names()
+        {
+            Check("base tar.gz", ArchiveNames.BaseName(@"C:\x\photos.tar.gz") == "photos");
+            Check("base part1.rar", ArchiveNames.BaseName(@"C:\x\movie.part01.rar") == "movie");
+            Check("base 7z.001", ArchiveNames.BaseName(@"C:\x\data.7z.001") == "data");
+            Check("base zip", ArchiveNames.BaseName(@"C:\x\보고서 최종.zip") == "보고서 최종");
+            Check("compound tgz", ArchiveNames.IsCompoundTar("a.TGZ") && !ArchiveNames.IsCompoundTar("a.gz"));
+            Check("is archive", ArchiveNames.IsArchive("a.rar") && ArchiveNames.IsArchive("a.iso") && ArchiveNames.IsArchive("a.r01") && !ArchiveNames.IsArchive("a.txt"));
+        }
+
+        static string MakeSource(string dir)
+        {
+            string src = Path.Combine(dir, "src");
+            Directory.CreateDirectory(Path.Combine(src, "sub", "deep"));
+            File.WriteAllText(Path.Combine(src, "한글 파일.txt"), "안녕하세요 SparkZip\n", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(src, "space name.txt"), new string('x', 5000));
+            var rnd = new Random(42);
+            var bin = new byte[300 * 1024];
+            rnd.NextBytes(bin);
+            File.WriteAllBytes(Path.Combine(src, "sub", "데이터.bin"), bin);
+            File.WriteAllText(Path.Combine(src, "sub", "deep", "x.txt"), "deep");
+            return src;
+        }
+
+        static bool SameFile(string a, string b)
+        {
+            return File.Exists(a) && File.Exists(b) && File.ReadAllBytes(a).SequenceEqual(File.ReadAllBytes(b));
+        }
+
+        static bool SameTree(string srcRoot, string outRoot, string[] rel)
+        {
+            return rel.All(r => SameFile(Path.Combine(srcRoot, r), Path.Combine(outRoot, r)));
+        }
+
+        static readonly string[] AllRel = { "한글 파일.txt", "space name.txt", @"sub\데이터.bin", @"sub\deep\x.txt" };
+
+        static void FormatRoundTrip(string dir, string src, List<string> inputs, CompressFormat f)
+        {
+            string tag = f.ToString();
+            string outDir = Path.Combine(dir, "fmt-" + tag);
+            Directory.CreateDirectory(outDir);
+            string arc = Path.Combine(outDir, "테스트 묶음" + CompressOptions.Extension(f));
+            var r = Engine.Compress(inputs, new CompressOptions { Format = f, Level = 5, OutputPath = arc }, NoProgress, CancellationToken.None);
+            Check(tag + " compress", r.Ok && File.Exists(arc), r.Error);
+
+            var list = ArchiveNames.IsCompoundTar(arc) ? SevenZip.ListCompound(arc) : SevenZip.List(arc, null);
+            var paths = list.Entries.Select(e => e.Path).ToList();
+            Check(tag + " list", list.Ok && paths.Contains(@"sub\deep\x.txt") && paths.Contains("한글 파일.txt"), list.Error + " :: " + string.Join(", ", paths));
+
+            string created;
+            r = Engine.ExtractBeside(arc, null, Engine.Placement.Smart, null, NoProgress, CancellationToken.None, out created);
+            Check(tag + " smart extract -> folder", r.Ok && created == Path.Combine(outDir, "테스트 묶음") && SameTree(src, created, AllRel), r.Error + " created=" + created);
+            Check(tag + " no staging left", !Directory.GetDirectories(outDir, ".sparkzip-*").Any());
+
+            r = Engine.ExtractBeside(arc, null, Engine.Placement.OwnFolder, null, NoProgress, CancellationToken.None, out created);
+            Check(tag + " own folder (unique name)", r.Ok && created == Path.Combine(outDir, "테스트 묶음 (2)") && SameTree(src, created, AllRel), r.Error + " created=" + created);
+
+            string only = Path.Combine(outDir, "only");
+            var filter = list.Entries.First(e => e.Path == @"sub\deep\x.txt").Raw;
+            r = Engine.ExtractInto(arc, only, null, OverwriteMode.Rename, new List<string> { filter }, NoProgress, CancellationToken.None);
+            Check(tag + " extract selected", r.Ok && File.Exists(Path.Combine(only, @"sub\deep\x.txt")) && !File.Exists(Path.Combine(only, "한글 파일.txt")), r.Error);
+
+            // Same again with Rename -> x_1.txt; Overwrite -> stays single
+            r = Engine.ExtractInto(arc, only, null, OverwriteMode.Overwrite, new List<string> { filter }, NoProgress, CancellationToken.None);
+            Check(tag + " overwrite mode", r.Ok && Directory.GetFiles(Path.Combine(only, @"sub\deep")).Length == 1, r.Error);
+        }
+
+        static void SingleFolder(string dir, string src)
+        {
+            string outDir = Path.Combine(dir, "single");
+            Directory.CreateDirectory(outDir);
+            string arc = Path.Combine(outDir, "sub.zip");
+            var r = Engine.Compress(new List<string> { Path.Combine(src, "sub") }, new CompressOptions { Format = CompressFormat.Zip, OutputPath = arc }, NoProgress, CancellationToken.None);
+            Check("single compress", r.Ok, r.Error);
+            string created;
+            r = Engine.ExtractBeside(arc, null, Engine.Placement.Smart, null, NoProgress, CancellationToken.None, out created);
+            Check("smart: single folder lands here", r.Ok && created == Path.Combine(outDir, "sub") && File.Exists(Path.Combine(outDir, @"sub\deep\x.txt")), created);
+            r = Engine.ExtractBeside(arc, null, Engine.Placement.OwnFolder, null, NoProgress, CancellationToken.None, out created);
+            Check("own folder: no sub\\sub nesting", r.Ok && created == Path.Combine(outDir, "sub (2)") && File.Exists(Path.Combine(outDir, @"sub (2)\deep\x.txt")), created);
+
+            // single file archive
+            string one = Path.Combine(outDir, "one.7z");
+            Engine.Compress(new List<string> { Path.Combine(src, "space name.txt") }, new CompressOptions { Format = CompressFormat.SevenZip, OutputPath = one }, NoProgress, CancellationToken.None);
+            r = Engine.ExtractBeside(one, null, Engine.Placement.Smart, null, NoProgress, CancellationToken.None, out created);
+            Check("smart: single file lands here", r.Ok && created == Path.Combine(outDir, "space name.txt"), created);
+            r = Engine.ExtractBeside(one, null, Engine.Placement.Smart, null, NoProgress, CancellationToken.None, out created);
+            Check("smart: second time renamed", r.Ok && created == Path.Combine(outDir, "space name (2).txt"), created);
+        }
+
+        static void Passwords(string dir, string src, List<string> inputs)
+        {
+            string outDir = Path.Combine(dir, "pw");
+            Directory.CreateDirectory(outDir);
+            foreach (var f in new[] { CompressFormat.SevenZip, CompressFormat.Zip })
+            {
+                string arc = Path.Combine(outDir, "secret" + CompressOptions.Extension(f));
+                var r = Engine.Compress(inputs, new CompressOptions { Format = f, Password = "비밀 pass!", EncryptNames = true, OutputPath = arc }, NoProgress, CancellationToken.None);
+                Check(f + " encrypted compress", r.Ok, r.Error);
+                var l = SevenZip.List(arc, null);
+                Check(f + " detects password", l.NeedsPassword, "type=" + l.Type + " err=" + l.Error);
+                if (f == CompressFormat.SevenZip) Check("7z header encryption", l.HeadersEncrypted);
+
+                var asked = new List<bool>();
+                var answers = new Queue<string>(new[] { "wrong", "비밀 pass!" });
+                var job = new ExtractJob(arc, ExtractMode.Smart);
+                var ctx = new JobContext { Token = CancellationToken.None, Progress = NoProgress, AskPassword = (a, retry) => { asked.Add(retry); return answers.Count > 0 ? answers.Dequeue() : null; } };
+                r = job.Execute(ctx);
+                Check(f + " wrong then right password", r.Ok && asked.Count == 2 && !asked[0] && asked[1] && job.ResultPath != null && SameTree(src, job.ResultPath, AllRel),
+                    "asked=" + string.Join(",", asked) + " err=" + r.Error + " res=" + job.ResultPath);
+
+                var job2 = new ExtractJob(arc, ExtractMode.Smart);
+                var ctx2 = new JobContext { Token = CancellationToken.None, Progress = NoProgress, AskPassword = (a, retry) => null };
+                r = job2.Execute(ctx2);
+                Check(f + " cancel at password", r.Cancelled && !Directory.GetDirectories(outDir, ".sparkzip-*").Any());
+            }
+        }
+
+        static void Split(string dir, string src)
+        {
+            string outDir = Path.Combine(dir, "split");
+            Directory.CreateDirectory(outDir);
+            string arc = Path.Combine(outDir, "big.7z");
+            var r = Engine.Compress(new List<string> { Path.Combine(src, "sub") }, new CompressOptions { Format = CompressFormat.SevenZip, Level = 0, VolumeSize = "100k", OutputPath = arc }, NoProgress, CancellationToken.None);
+            var vols = Directory.GetFiles(outDir, "big.7z.*");
+            Check("split creates volumes", r.Ok && vols.Length >= 3, r.Error + " vols=" + vols.Length);
+            string created;
+            r = Engine.ExtractBeside(arc + ".001", null, Engine.Placement.Smart, null, NoProgress, CancellationToken.None, out created);
+            Check("split extract", r.Ok && SameFile(Path.Combine(src, @"sub\데이터.bin"), Path.Combine(outDir, @"sub\데이터.bin")), r.Error + " " + created);
+        }
+
+        static void Shell(string exe)
+        {
+            bool was = ShellIntegration.IsRegistered();
+            ShellIntegration.Register(exe);
+            Check("registered", ShellIntegration.IsRegistered());
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\SystemFileAssociations\.rar\shell\SparkZip.Extract\shell\1smart\command"))
+                Check("rar extract verb", k != null && ((string)k.GetValue("")).Contains("x-smart"), k == null ? "missing" : (string)k.GetValue(""));
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\Directory\shell\SparkZip.Compress\shell\2zip\command"))
+                Check("folder compress verb", k != null && ((string)k.GetValue("")).Contains("a-zip"));
+            Check("registered exe path", string.Equals(ShellIntegration.RegisteredExe(), exe, StringComparison.OrdinalIgnoreCase), ShellIntegration.RegisteredExe());
+            ShellIntegration.Unregister();
+            Check("unregistered", !ShellIntegration.IsRegistered());
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\SystemFileAssociations\.zip\shell\SparkZip.Extract"))
+                Check("extract verb removed", k == null);
+            if (was) ShellIntegration.Register(exe);
+        }
+
+        static void InstallTest(string dir, string exe)
+        {
+            string target = Path.Combine(dir, "install", "SparkZip");
+            string installed = Installer.Install(target, shortcut: false, uninstallEntry: false);
+            Check("install copies app + engine", File.Exists(installed) && File.Exists(Path.Combine(target, "7z.exe")) && File.Exists(Path.Combine(target, "7z.dll")));
+            Check("install registers installed exe", string.Equals(ShellIntegration.RegisteredExe(), installed, StringComparison.OrdinalIgnoreCase), ShellIntegration.RegisteredExe());
+            ShellIntegration.Unregister();
+            Check("uninstall menu", !ShellIntegration.IsRegistered());
+        }
+
+        static void Shot(Form f, string dir, string name)
+        {
+            string shots = Path.Combine(dir, "screens");
+            Directory.CreateDirectory(shots);
+            f.StartPosition = FormStartPosition.Manual;
+            f.Location = new Point(40, 40);
+            f.Show();
+            Application.DoEvents();
+            Thread.Sleep(250);
+            Application.DoEvents();
+            using (var bmp = new Bitmap(f.Width, f.Height))
+            {
+                f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                bmp.Save(Path.Combine(shots, name + ".png"), ImageFormat.Png);
+            }
+        }
+
+        static void UiSmoke(string dir, string src, List<string> inputs)
+        {
+            using (var m = new MainForm(Application.ExecutablePath, null)) { Shot(m, dir, "1-home"); m.Close(); }
+            Check("main window (empty)", true);
+            string arc = Path.Combine(dir, @"fmt-Zip\테스트 묶음.zip");
+            using (var m = new MainForm(Application.ExecutablePath, null))
+            {
+                m.OpenArchive(arc);
+                Application.DoEvents();
+                Shot(m, dir, "2-browser");
+                m.Close();
+            }
+            Check("main window (archive)", true);
+            using (var c = new CompressDialog(inputs)) { Shot(c, dir, "3-compress"); c.Close(); }
+            Check("compress dialog", true);
+            using (var s = new SettingsForm(Application.ExecutablePath)) { Shot(s, dir, "4-settings"); s.Close(); }
+            Check("settings dialog", true);
+
+            // A real job through the progress window (worker thread + auto close).
+            string outArc = Path.Combine(dir, "ui-progress.7z");
+            var job = new CompressJob(inputs, new CompressOptions { Format = CompressFormat.SevenZip, OutputPath = outArc });
+            bool prevClose = Settings.CloseWhenDone;
+            Settings.CloseWhenDone = true;
+            using (var p = new ProgressForm(new List<Job> { job }))
+            {
+                var timer = new System.Windows.Forms.Timer { Interval = 60000 };
+                timer.Tick += (s, e) => { timer.Stop(); p.Close(); };
+                timer.Start();
+                p.ShowDialog();
+                timer.Stop();
+                Check("progress window runs job", !p.AnyFailed && File.Exists(outArc));
+            }
+            Settings.CloseWhenDone = prevClose;
+
+            // Progress window screenshot mid-way (no job run).
+            using (var p = new ProgressForm(new List<Job> { new ExtractJob(arc, ExtractMode.Smart) }))
+            {
+                p.StartPosition = FormStartPosition.Manual;
+                p.Location = new Point(40, 40);
+                p.Opacity = 1;
+                p.CreateControl();
+                using (var bmp = new Bitmap(p.Width, p.Height))
+                {
+                    p.DrawToBitmap(bmp, new Rectangle(0, 0, p.Width, p.Height));
+                    bmp.Save(Path.Combine(dir, "screens", "5-progress.png"), ImageFormat.Png);
+                }
+            }
+        }
+
+        /// <summary>Simulates Explorer: one process per selected file, all started at once.</summary>
+        static void CliBatch(string dir, string src, string exe)
+        {
+            string outDir = Path.Combine(dir, "cli");
+            Directory.CreateDirectory(outDir);
+            var archives = new List<string>();
+            for (int i = 1; i <= 4; i++)
+            {
+                string a = Path.Combine(outDir, "batch" + i + ".zip");
+                Engine.Compress(new List<string> { Path.Combine(src, "sub") }, new CompressOptions { Format = CompressFormat.Zip, OutputPath = a }, NoProgress, CancellationToken.None);
+                archives.Add(a);
+            }
+            bool prevClose = Settings.CloseWhenDone;
+            Settings.CloseWhenDone = true;
+            var procs = archives.Select(a => Process.Start(new ProcessStartInfo(exe, "x-folder " + SevenZip.Quote(a)) { UseShellExecute = false })).ToList();
+            bool allExited = procs.All(p => p.WaitForExit(60000));
+            Settings.CloseWhenDone = prevClose;
+            Check("cli processes finished", allExited);
+            for (int i = 1; i <= 4; i++)
+                Check("cli extracted batch" + i, File.Exists(Path.Combine(outDir, "batch" + i, @"deep\x.txt")) || File.Exists(Path.Combine(outDir, "batch" + i, @"sub\deep\x.txt")));
+            int handedOff = procs.Count(p => p.ExitCode == 0);
+            Log("info: cli exit codes " + string.Join(",", procs.Select(p => p.ExitCode)));
+
+            // quick compress verb
+            var p2 = Process.Start(new ProcessStartInfo(exe, "a-7z " + SevenZip.Quote(Path.Combine(src, "sub"))) { UseShellExecute = false });
+            Check("cli a-7z finished", p2.WaitForExit(60000) && p2.ExitCode == 0);
+            Check("cli a-7z created sub.7z", File.Exists(Path.Combine(src, "sub.7z")));
+        }
+    }
+}
