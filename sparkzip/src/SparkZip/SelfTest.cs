@@ -43,7 +43,7 @@ namespace SparkZip
             if (Directory.Exists(dir)) Engine.TryDelete(dir);
             Directory.CreateDirectory(dir);
             _log = new StreamWriter(Path.Combine(dir, "selftest.log"), false, new UTF8Encoding(false));
-            Log("SparkZip self-test  " + DateTime.Now + "  7z: " + SevenZip.ExePath + "  exists=" + SevenZip.Available);
+            Log("SparkZip self-test " + Updater.CurrentText + "  " + DateTime.Now + "  7z: " + SevenZip.ExePath + "  exists=" + SevenZip.Available + "  embedded=" + Embedded.Has("7z.dll"));
             try
             {
                 Try("names", Names);
@@ -65,6 +65,7 @@ namespace SparkZip
                 });
                 Try("shell registration", () => Shell(exe));
                 Try("install", () => InstallTest(dir, exe));
+                Try("update", () => UpdateTest(dir, exe));
                 Try("ui", () => UiSmoke(dir, src, inputs));
                 Try("cli batch", () => CliBatch(dir, src, exe));
             }
@@ -238,6 +239,71 @@ namespace SparkZip
             Check("install registers installed exe", string.Equals(ShellIntegration.RegisteredExe(), installed, StringComparison.OrdinalIgnoreCase), ShellIntegration.RegisteredExe());
             ShellIntegration.Unregister();
             Check("uninstall menu", !ShellIntegration.IsRegistered());
+        }
+
+        static void UpdateTest(string dir, string exe)
+        {
+            Check("version code", Updater.Code(new Version(1, 2, 3)) == 10203 && Updater.CurrentCode == Updater.Code(Updater.Current));
+            var none = Updater.Parse("{\"update\": false, \"versionName\": \"" + Updater.CurrentText + "\", \"versionCode\": " + Updater.CurrentCode + "}", "http://x/api/apps/sparkzip/latest");
+            Check("parse: no update", !Updater.IsNewer(none));
+
+            // A tiny local "portal" serving the latest API and this exe as the new setup.
+            string setupDir = Path.Combine(dir, "update-server");
+            Directory.CreateDirectory(setupDir);
+            string setup = Path.Combine(setupDir, "SparkZip-Setup-9.9.9.exe");
+            File.Copy(exe, setup, true);
+            string sha = Updater.Sha256Of(setup);
+            int port = 18000 + new Random().Next(1000);
+            string baseUrl = "http://localhost:" + port;
+            var http = new System.Net.HttpListener();
+            http.Prefixes.Add(baseUrl + "/");
+            http.Start();
+            var server = new Thread(() =>
+            {
+                try
+                {
+                    while (http.IsListening)
+                    {
+                        var c = http.GetContext();
+                        byte[] body;
+                        if (c.Request.Url.AbsolutePath.StartsWith("/api/apps/sparkzip/latest"))
+                        {
+                            body = Encoding.UTF8.GetBytes("{\"update\": true, \"versionName\": \"9.9.9\", \"versionCode\": 90909, \"sha256\": \"" + sha +
+                                "\", \"notes\": \"테스트 업데이트\\n- 둘째 줄\", \"url\": \"/apps/sparkzip/latest.exe\", \"latestUrl\": \"" + baseUrl + "/apps/sparkzip/latest.exe\"}");
+                            c.Response.ContentType = "application/json";
+                        }
+                        else body = File.ReadAllBytes(setup);
+                        c.Response.OutputStream.Write(body, 0, body.Length);
+                        c.Response.Close();
+                    }
+                }
+                catch { }
+            }) { IsBackground = true };
+            server.Start();
+            try
+            {
+                var info = Updater.Check(baseUrl);
+                Check("update check via portal API", Updater.IsNewer(info) && info.Version.ToString(3) == "9.9.9" && info.Notes.Contains("둘째 줄") && info.Sha256 == sha, info.Url);
+                string got = Updater.Download(info, p => { }, CancellationToken.None);
+                Check("update download + sha256", File.Exists(got) && Updater.Sha256Of(got) == sha);
+                var bad = new UpdateInfo { Version = info.Version, Url = info.Url, Sha256 = new string('0', 64) };
+                bool rejected = false;
+                try { Updater.Download(bad, p => { }, CancellationToken.None); } catch (InvalidDataException) { rejected = true; }
+                Check("update rejects wrong sha256", rejected);
+
+                string target = Path.Combine(dir, "update-target");
+                Directory.CreateDirectory(target);
+                File.WriteAllText(Path.Combine(target, "7z.dll"), "old");
+                var p2 = Process.Start(new ProcessStartInfo(got, "/SILENT --wait 0 --no-restart --dir " + SevenZip.Quote(target)) { UseShellExecute = false });
+                bool exited = p2.WaitForExit(60000);
+                Check("silent setup into folder", exited && p2.ExitCode == 0 && File.Exists(Path.Combine(target, "SparkZip.exe"))
+                    && new FileInfo(Path.Combine(target, "7z.dll")).Length > 100000 && File.Exists(Path.Combine(target, "7z.exe")) && File.Exists(Path.Combine(target, "README.txt")),
+                    "exit=" + (exited ? p2.ExitCode.ToString() : "timeout"));
+
+                using (var f = new UpdateForm(info)) { Shot(f, dir, "6-update"); f.Close(); }
+                Check("update window", true);
+            }
+            finally { http.Stop(); }
         }
 
         static void Shot(Form f, string dir, string name)

@@ -13,7 +13,6 @@ namespace SparkZip
     public static class Installer
     {
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SparkZip";
-        public static readonly string[] Files = { "SparkZip.exe", "7z.exe", "7z.dll", "License-7zip.txt", "README.txt" };
 
         public static string DefaultDir
         {
@@ -36,18 +35,41 @@ namespace SparkZip
             get { return File.Exists(Path.Combine(DefaultDir, "SparkZip.exe")); }
         }
 
-        /// <summary>Copies the app next to this exe into <paramref name="dir"/> and registers it. Returns the installed exe.</summary>
-        public static string Install(string dir, bool shortcut = true, bool uninstallEntry = true)
+        /// <summary>
+        /// Copies this exe (as SparkZip.exe) plus the engine into <paramref name="dir"/> and registers it.
+        /// Waits for <paramref name="waitPid"/> and retries while old files are still in use (updates).
+        /// Returns the installed exe.
+        /// </summary>
+        public static string Install(string dir, bool shortcut = true, bool uninstallEntry = true, int waitPid = 0, bool register = true)
         {
-            string from = Path.GetDirectoryName(Path.GetFullPath(System.Windows.Forms.Application.ExecutablePath));
+            try { if (waitPid > 0) Process.GetProcessById(waitPid).WaitForExit(30000); } catch { }
+            string self = Path.GetFullPath(System.Windows.Forms.Application.ExecutablePath);
+            string from = Path.GetDirectoryName(self);
+            dir = Path.GetFullPath(dir);
             Directory.CreateDirectory(dir);
-            foreach (var f in Files)
+            bool sameDir = string.Equals(from.TrimEnd('\\'), dir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            Exception last = null;
+            for (int attempt = 0; attempt < 40; attempt++)
             {
-                string s = Path.Combine(from, f);
-                if (File.Exists(s)) File.Copy(s, Path.Combine(dir, f), true);
+                try
+                {
+                    string target = Path.Combine(dir, "SparkZip.exe");
+                    if (!string.Equals(self, target, StringComparison.OrdinalIgnoreCase)) File.Copy(self, target, true);
+                    foreach (var f in Embedded.Names)
+                    {
+                        string dst = Path.Combine(dir, f);
+                        string src = Path.Combine(from, f);
+                        if (!sameDir && File.Exists(src)) File.Copy(src, dst, true);
+                        else if (!sameDir || !File.Exists(dst)) Embedded.Write(f, dst);
+                    }
+                    last = null;
+                    break;
+                }
+                catch (Exception ex) { last = ex; System.Threading.Thread.Sleep(500); } // old version still closing
             }
+            if (last != null) throw last;
             string exe = Path.Combine(dir, "SparkZip.exe");
-            ShellIntegration.Register(exe);
+            if (register) ShellIntegration.Register(exe);
             if (shortcut) CreateShortcut(ShortcutPath, exe);
             if (uninstallEntry)
             {
@@ -68,6 +90,18 @@ namespace SparkZip
                 }
             }
             return exe;
+        }
+
+        /// <summary>After an update: refresh the version shown in "Apps" if this copy is the installed one.</summary>
+        public static void RefreshVersion(string exe)
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey, true))
+            {
+                if (k == null) return;
+                var loc = k.GetValue("InstallLocation") as string;
+                if (loc != null && string.Equals(Path.GetFullPath(loc).TrimEnd('\\'), Path.GetDirectoryName(Path.GetFullPath(exe)), StringComparison.OrdinalIgnoreCase))
+                    k.SetValue("DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
+            }
         }
 
         /// <summary>Removes menu, shortcut, uninstall entry and settings. Deletes the folder after this process exits.</summary>

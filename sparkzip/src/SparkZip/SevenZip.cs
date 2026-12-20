@@ -72,9 +72,17 @@ namespace SparkZip
             {
                 if (_exe != null) return _exe;
                 string dir = AppDomain.CurrentDomain.BaseDirectory;
-                foreach (var c in new[] { System.IO.Path.Combine(dir, "7z.exe"), System.IO.Path.Combine(dir, "7-Zip", "7z.exe") })
-                    if (File.Exists(c)) return _exe = c;
-                return _exe = System.IO.Path.Combine(dir, "7z.exe");
+                string local = System.IO.Path.Combine(dir, "7z.exe");
+                if (File.Exists(local) && File.Exists(System.IO.Path.Combine(dir, "7z.dll"))) return _exe = local;
+                // Single-file setup / portable exe: unpack the embedded engine once per version.
+                try
+                {
+                    string cache = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "SparkZip", "engine", typeof(SevenZip).Assembly.GetName().Version.ToString());
+                    if (Embedded.WriteEngine(cache, false)) return _exe = System.IO.Path.Combine(cache, "7z.exe");
+                }
+                catch { }
+                return _exe = local;
             }
         }
 

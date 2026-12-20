@@ -2,7 +2,7 @@ SparkZip - 가볍고 빠른 Windows 압축 프로그램
 ================================================
 
 [설치]
-1. 압축을 푼 폴더에서 SparkZip.exe 를 실행합니다.
+1. SparkZip-Setup-<버전>.exe 를 실행합니다. (처음엔 SmartScreen 경고 → "추가 정보 → 실행")
 2. "설치할까요?" 에서 [예] 를 누르면 끝입니다. (관리자 권한 필요 없음)
    - 설치 위치: %LOCALAPPDATA%\Programs\SparkZip
    - 탐색기 우클릭 메뉴, 시작 메뉴 바로 가기가 추가됩니다.
@@ -28,9 +28,14 @@ SparkZip - 가볍고 빠른 Windows 압축 프로그램
         CPIO, RPM, DEB, WIM, XAR, DMG, VHD/VHDX, 분할 파일(.001, .part1.rar, .z01 등)
 - 지원하지 않음: ALZ, EGG (국내 전용 형식)
 
+[업데이트]
+- 도구 모음의 [업데이트] 버튼, 또는 시작할 때 하루 한 번 자동 확인 (상태 표시줄에 "새 버전" 표시)
+- Spark portal(Tailscale, http://100.100.251.31:1156)에서 새 버전을 받아 SHA-256 확인 후 자동 설치·재시작
+- portal 주소는 [설정]에서 바꿀 수 있습니다. Tailscale이 꺼져 있으면 조용히 넘어갑니다.
+
 [제거]
 Windows 설정 > 앱 > 설치된 앱 > SparkZip > 제거
 
 [압축 엔진]
-7-Zip 26.06 (Copyright (C) Igor Pavlov) 의 7z.exe / 7z.dll 을 그대로 사용합니다.
+7-Zip 26.06 (Copyright (C) Igor Pavlov) 의 7z.exe / 7z.dll 을 그대로 사용합니다 (설치 파일 안에 포함).
 라이선스: GNU LGPL + unRAR 제한 (License-7zip.txt 참고). 소스: https://www.7-zip.org

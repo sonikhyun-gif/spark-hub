@@ -19,13 +19,17 @@ namespace SparkZip
             Application.SetCompatibleTextRenderingDefault(false);
             string exe = Application.ExecutablePath;
 
+            if (args.Any(a => a.Equals("/SILENT", StringComparison.OrdinalIgnoreCase) || a.Equals("/VERYSILENT", StringComparison.OrdinalIgnoreCase)
+                || a.Equals("--install", StringComparison.OrdinalIgnoreCase)))
+                return SilentInstall(args);
+
             if (args.Length > 0)
             {
                 switch (args[0].ToLowerInvariant())
                 {
                     case "--register": ShellIntegration.Register(exe); return 0;
                     case "--unregister": ShellIntegration.Unregister(); return 0;
-                    case "--install": Installer.Install(Installer.DefaultDir); return 0;
+
                     case "--uninstall":
                         if (!args.Contains("--quiet") && MessageBox.Show("SparkZip을 제거할까요?\n우클릭 메뉴, 시작 메뉴 바로 가기, 설정이 모두 지워집니다.",
                                 "SparkZip 제거", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 0;
@@ -48,6 +52,12 @@ namespace SparkZip
                 if (reg != null && !File.Exists(reg)) ShellIntegration.Register(exe);
             }
             catch { }
+
+            if (args.Length == 1 && args[0] == "--updated")
+            {
+                Application.Run(new MainForm(exe, null) { JustUpdated = true });
+                return 0;
+            }
 
             if (args.Length == 0)
             {
@@ -85,13 +95,50 @@ namespace SparkZip
             }
         }
 
+        static string Opt(string[] args, string name)
+        {
+            int i = Array.FindIndex(args, a => a.Equals(name, StringComparison.OrdinalIgnoreCase));
+            return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+        }
+
+        /// <summary>
+        /// "SparkZip-Setup.exe /SILENT [--wait pid] [--dir folder] [--no-restart]": install or update
+        /// without questions (used by the in-app updater). Default folder: %LOCALAPPDATA%\Programs\SparkZip.
+        /// </summary>
+        static int SilentInstall(string[] args)
+        {
+            int pid; int.TryParse(Opt(args, "--wait"), out pid);
+            string dir = Opt(args, "--dir") ?? Installer.DefaultDir;
+            bool isDefault = string.Equals(Path.GetFullPath(dir).TrimEnd('\\'), Path.GetFullPath(Installer.DefaultDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            string target = Path.Combine(dir, "SparkZip.exe");
+            string reg = ShellIntegration.RegisteredExe();
+            bool register = isDefault || (reg != null && string.Equals(Path.GetFullPath(reg), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase));
+            bool restart = !args.Any(a => a.Equals("--no-restart", StringComparison.OrdinalIgnoreCase));
+            try
+            {
+                string installed = Installer.Install(dir, shortcut: isDefault, uninstallEntry: isDefault, waitPid: pid, register: register);
+                Installer.RefreshVersion(installed);
+                Settings.FirstRunDone = true;
+                if (restart) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(installed, "--updated") { UseShellExecute = false, WorkingDirectory = dir });
+            }
+            catch (Exception ex)
+            {
+                if (restart) Ui.Error(null, "SparkZip을 설치(업데이트)하지 못했습니다.\n열린 SparkZip 창을 모두 닫고 다시 시도하세요.\n\n" + ex.Message);
+                return 3;
+            }
+            Updater.CleanupLater(Application.ExecutablePath);
+            return 0;
+        }
+
         /// <summary>First start: offer to install (per user, no admin). Returns true when the installed copy took over.</summary>
         static bool FirstRun(string exe)
         {
-            if (Settings.FirstRunDone || Installer.RunningFrom(Installer.DefaultDir)) return false;
+            if (Installer.RunningFrom(Installer.DefaultDir)) return false;
+            bool isSetup = Path.GetFileName(exe).StartsWith("SparkZip-Setup", StringComparison.OrdinalIgnoreCase);
+            if (Settings.FirstRunDone && !isSetup) return false;
             Settings.FirstRunDone = true;
             var a = MessageBox.Show(
-                "SparkZip을 이 PC에 설치할까요? (관리자 권한 필요 없음)\n\n" +
+                (Installer.IsInstalled ? "SparkZip " + Updater.CurrentText + "(으)로 업데이트할까요?\n\n" : "SparkZip " + Updater.CurrentText + "을 이 PC에 설치할까요? (관리자 권한 필요 없음)\n\n") +
                 "· 탐색기 우클릭 메뉴: 'SparkZip 압축하기' / 'SparkZip 압축 풀기'\n" +
                 "· 시작 메뉴에 SparkZip 추가\n" +
                 "· 설정 > 앱에서 언제든 제거 가능\n\n" +

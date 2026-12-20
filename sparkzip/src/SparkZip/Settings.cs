@@ -32,6 +32,16 @@ namespace SparkZip
         public static bool CloseWhenDone { get { return GetBool("CloseWhenDone", true); } set { SetBool("CloseWhenDone", value); } }
         public static bool FirstRunDone { get { return GetBool("FirstRunDone", false); } set { SetBool("FirstRunDone", value); } }
 
+        /// <summary>Spark portal that hosts SparkZip updates (/api/apps/sparkzip/latest), reached over Tailscale.</summary>
+        public const string DefaultPortalUrl = "http://100.100.251.31:1156";
+        public static string PortalUrl
+        {
+            get { var v = Get("PortalUrl", "") as string; return string.IsNullOrWhiteSpace(v) ? DefaultPortalUrl : v.Trim().TrimEnd('/'); }
+            set { Set("PortalUrl", value == null || value.Trim().TrimEnd('/') == DefaultPortalUrl ? "" : value.Trim().TrimEnd('/')); }
+        }
+        public static bool AutoCheckUpdates { get { return GetBool("AutoCheckUpdates", true); } set { SetBool("AutoCheckUpdates", value); } }
+        public static string LastUpdateCheck { get { return Get("LastUpdateCheck", "") as string ?? ""; } set { Set("LastUpdateCheck", value ?? ""); } }
+
         public static OverwriteMode Overwrite
         {
             get { int v = Convert.ToInt32(Get("Overwrite", 0)); return v >= 0 && v <= 2 ? (OverwriteMode)v : OverwriteMode.Rename; }

@@ -6,7 +6,8 @@ namespace SparkZip
 {
     public sealed class SettingsForm : Form
     {
-        readonly CheckBox _menu, _classic, _openX, _openA, _close;
+        readonly CheckBox _menu, _classic, _openX, _openA, _close, _autoUpd;
+        readonly TextBox _portal;
         readonly ComboBox _overwrite, _format, _level;
         readonly string _exe;
 
@@ -18,7 +19,7 @@ namespace SparkZip
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             BackColor = Color.White;
-            ClientSize = new Size(480, 458);
+            ClientSize = new Size(480, 558);
 
             int y = 16;
             Func<string, GroupBox> G = (t) => new GroupBox { Text = t, Location = new Point(16, y), Width = 448 };
@@ -59,12 +60,20 @@ namespace SparkZip
             g3.Controls.AddRange(new Control[] { _format, _level, _openA });
             y += g3.Height + 10;
 
+            var g4 = G("업데이트");
+            g4.Controls.Add(new Label { Text = "portal 주소", Location = new Point(14, 30), AutoSize = true });
+            _portal = new TextBox { Location = new Point(160, 26), Width = 270 };
+            _autoUpd = new CheckBox { Text = "시작할 때 새 버전 확인 (하루 한 번)", Location = new Point(14, 58), AutoSize = true };
+            g4.Height = 90;
+            g4.Controls.AddRange(new Control[] { _portal, _autoUpd });
+            y += g4.Height + 10;
+
             _close = new CheckBox { Text = "작업이 끝나면 진행 창 자동으로 닫기", Location = new Point(24, y), AutoSize = true };
 
-            var ok = Ui.MakeButton("확인", true); ok.Location = new Point(272, 412);
-            var cancel = Ui.MakeButton("취소"); cancel.Location = new Point(376, 412); cancel.DialogResult = DialogResult.Cancel;
+            var ok = Ui.MakeButton("확인", true); ok.Location = new Point(272, 512);
+            var cancel = Ui.MakeButton("취소"); cancel.Location = new Point(376, 512); cancel.DialogResult = DialogResult.Cancel;
             ok.Click += (s, e) => Save();
-            Controls.AddRange(new Control[] { g1, g2, g3, _close, ok, cancel });
+            Controls.AddRange(new Control[] { g1, g2, g3, g4, _close, ok, cancel });
             AcceptButton = ok; CancelButton = cancel;
 
             _menu.Checked = ShellIntegration.IsRegistered();
@@ -75,6 +84,8 @@ namespace SparkZip
             _format.SelectedIndex = (int)Settings.DefaultFormat;
             _level.SelectedIndex = Math.Max(0, Array.IndexOf(new[] { 0, 1, 5, 7, 9 }, Settings.DefaultLevel));
             _close.Checked = Settings.CloseWhenDone;
+            _portal.Text = Settings.PortalUrl;
+            _autoUpd.Checked = Settings.AutoCheckUpdates;
         }
 
         void Save()
@@ -100,6 +111,8 @@ namespace SparkZip
             Settings.DefaultFormat = (CompressFormat)_format.SelectedIndex;
             Settings.DefaultLevel = new[] { 0, 1, 5, 7, 9 }[_level.SelectedIndex];
             Settings.CloseWhenDone = _close.Checked;
+            Settings.PortalUrl = _portal.Text;
+            Settings.AutoCheckUpdates = _autoUpd.Checked;
             DialogResult = DialogResult.OK;
             Close();
         }

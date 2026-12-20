@@ -8,7 +8,7 @@
     <RootNamespace>SparkZip</RootNamespace>
     <ApplicationIcon>SparkZip.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Product>SparkZip</Product>
     <Company>SparkZip</Company>
     <Copyright>SparkZip</Copyright>
@@ -25,5 +25,10 @@
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
     <EmbeddedResource Include="SparkZip.ico" LogicalName="SparkZip.ico" />
+    <!-- 7-Zip engine and docs travel inside the exe, so one file is both app and installer. -->
+    <EmbeddedResource Include="..\..\engine\7z.exe" LogicalName="engine.7z.exe" Condition="Exists('..\..\engine\7z.exe')" />
+    <EmbeddedResource Include="..\..\engine\7z.dll" LogicalName="engine.7z.dll" Condition="Exists('..\..\engine\7z.dll')" />
+    <EmbeddedResource Include="..\..\engine\License-7zip.txt" LogicalName="engine.License-7zip.txt" Condition="Exists('..\..\engine\License-7zip.txt')" />
+    <EmbeddedResource Include="..\..\README.txt" LogicalName="engine.README.txt" />
   </ItemGroup>
 </Project>

@@ -3,9 +3,13 @@ name: SparkZip (Windows)
 on:
   push:
     paths: ['sparkzip/**', '.github/workflows/sparkzip.yml']
+    tags: ['sparkzip-v*']
   pull_request:
     paths: ['sparkzip/**', '.github/workflows/sparkzip.yml']
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -30,17 +34,17 @@ jobs:
       - name: Package
         run: |
           $ver = ([xml](Get-Content src/SparkZip/SparkZip.csproj)).Project.PropertyGroup.Version | Select-Object -First 1
-          $pkg = "pkg/SparkZip"
-          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
-          Copy-Item out/SparkZip.exe, engine/7z.exe, engine/7z.dll, engine/License-7zip.txt, README.txt $pkg
-          Compress-Archive -Path $pkg -DestinationPath "pkg/SparkZip-$ver.zip" -Force
+          New-Item -ItemType Directory -Force -Path pkg | Out-Null
+          # One file: app + installer, with the 7-Zip engine embedded.
+          Copy-Item out/SparkZip.exe "pkg/SparkZip-Setup-$ver.exe"
+          (Get-FileHash "pkg/SparkZip-Setup-$ver.exe" -Algorithm SHA256).Hash.ToLower() | Set-Content "pkg/SparkZip-Setup-$ver.exe.sha256"
           "VERSION=$ver" >> $env:GITHUB_ENV
-          Get-ChildItem $pkg, pkg
+          Get-ChildItem pkg
 
       - name: Self-test on Windows
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "selftest"
-          $p = Start-Process -FilePath (Resolve-Path pkg/SparkZip/SparkZip.exe) -ArgumentList "--selftest", "`"$dir`"" -Wait -PassThru
+          $p = Start-Process -FilePath (Resolve-Path "pkg/SparkZip-Setup-$env:VERSION.exe") -ArgumentList "--selftest", "`"$dir`"" -Wait -PassThru
           Get-Content (Join-Path $dir "selftest.log") -Encoding UTF8
           New-Item -ItemType Directory -Force -Path selftest-out | Out-Null
           Copy-Item (Join-Path $dir "selftest.log") selftest-out
@@ -50,8 +54,8 @@ jobs:
       - name: Upload app
         uses: actions/upload-artifact@v4
         with:
-          name: SparkZip-${{ env.VERSION }}
-          path: sparkzip/pkg/SparkZip-${{ env.VERSION }}.zip
+          name: SparkZip-Setup-${{ env.VERSION }}
+          path: sparkzip/pkg/SparkZip-Setup-*
 
       - name: Print screenshots (base64, for review without artifact access)
         if: always()
@@ -68,3 +72,11 @@ jobs:
         with:
           name: selftest
           path: sparkzip/selftest-out
+
+      - name: GitHub release (tags sparkzip-v*)
+        if: startsWith(github.ref, 'refs/tags/sparkzip-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release create $tag "pkg/SparkZip-Setup-$env:VERSION.exe" "pkg/SparkZip-Setup-$env:VERSION.exe.sha256" --title "SparkZip $env:VERSION" --notes-file docs/CHANGELOG.md --repo "${{ github.repository }}"

@@ -28,7 +28,8 @@ namespace SparkZip
         }
 
         readonly ToolStrip _tools;
-        readonly ToolStripButton _bNew, _bOpen, _bTest, _bAdd, _bDelete, _bSettings, _bAbout;
+        readonly ToolStripButton _bNew, _bOpen, _bTest, _bAdd, _bDelete, _bSettings, _bAbout, _bUpdate;
+        public bool JustUpdated;
         readonly ToolStripSplitButton _bExtract;
         readonly Panel _pathBar, _empty;
         readonly Button _up;
@@ -36,7 +37,8 @@ namespace SparkZip
         readonly ListView _list;
         readonly ImageList _icons = new ImageList { ColorDepth = ColorDepth.Depth32Bit, ImageSize = new Size(16, 16) };
         readonly StatusStrip _status;
-        readonly ToolStripStatusLabel _sLeft, _sRight;
+        readonly ToolStripStatusLabel _sLeft, _sRight, _sUpdate;
+        UpdateInfo _pending;
         readonly string _exe;
 
         string _archive, _password, _type;
@@ -76,8 +78,10 @@ namespace SparkZip
             _bDelete = B("삭제", '\uE74D', Color.FromArgb(196, 43, 28));
             _bSettings = B("설정", '\uE713', Color.FromArgb(96, 96, 104));
             _bAbout = B("정보", '\uE946', Color.FromArgb(96, 96, 104));
-            _bSettings.Alignment = _bAbout.Alignment = ToolStripItemAlignment.Right;
-            _tools.Items.AddRange(new ToolStripItem[] { _bNew, _bOpen, new ToolStripSeparator(), _bExtract, _bTest, new ToolStripSeparator(), _bAdd, _bDelete, _bAbout, _bSettings });
+            _bUpdate = B("업데이트", '\uE895', Color.FromArgb(0, 120, 212));
+            _bSettings.Alignment = _bAbout.Alignment = _bUpdate.Alignment = ToolStripItemAlignment.Right;
+            _tools.Items.AddRange(new ToolStripItem[] { _bNew, _bOpen, new ToolStripSeparator(), _bExtract, _bTest, new ToolStripSeparator(), _bAdd, _bDelete, _bAbout, _bSettings, _bUpdate });
+            _bUpdate.Click += (s, e) => ShowUpdate(null);
             _bNew.Click += (s, e) => NewArchive();
             _bOpen.Click += (s, e) => OpenDialog();
             _bExtract.ButtonClick += (s, e) => ExtractAll(ExtractMode.Smart);
@@ -120,7 +124,9 @@ namespace SparkZip
             _status = new StatusStrip { SizingGrip = true, BackColor = Ui.Surface };
             _sLeft = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
             _sRight = new ToolStripStatusLabel();
-            _status.Items.AddRange(new ToolStripItem[] { _sLeft, _sRight });
+            _sUpdate = new ToolStripStatusLabel { IsLink = true, Visible = false, LinkColor = Ui.Accent, ActiveLinkColor = Ui.AccentDark };
+            _sUpdate.Click += (s, e) => ShowUpdate(_pending);
+            _status.Items.AddRange(new ToolStripItem[] { _sLeft, _sUpdate, _sRight });
 
             Controls.Add(_list);
             Controls.Add(_empty);
@@ -137,6 +143,19 @@ namespace SparkZip
 
             SetArchiveState(false);
             if (!string.IsNullOrEmpty(archive)) Shown += (s, e) => OpenArchive(archive);
+            Shown += (s, e) =>
+            {
+                if (JustUpdated)
+                    MessageBox.Show(this, "SparkZip " + Updater.CurrentText + "(으)로 업데이트했습니다.", "SparkZip", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else
+                    UpdateForm.CheckQuietly(this, info =>
+                    {
+                        _pending = info;
+                        _sUpdate.Text = "새 버전 " + info.Version.ToString(3) + " 업데이트";
+                        _sUpdate.Visible = true;
+                        _bUpdate.Text = "업데이트 (새 버전)";
+                    });
+            };
         }
 
         Panel BuildEmpty()
@@ -527,11 +546,16 @@ namespace SparkZip
             CompressWithDialog(files.ToList());
         }
 
+        void ShowUpdate(UpdateInfo known)
+        {
+            using (var f = new UpdateForm(known)) { f.StartPosition = FormStartPosition.CenterParent; f.ShowDialog(this); }
+        }
+
         void About()
         {
             string ver = typeof(MainForm).Assembly.GetName().Version.ToString(3);
             MessageBox.Show(this,
-                "SparkZip " + ver + "\n가볍고 빠른 Windows 압축 프로그램\n\n" +
+                "SparkZip " + ver + "  (업데이트: " + Settings.PortalUrl + ")\n가볍고 빠른 Windows 압축 프로그램\n\n" +
                 "압축: ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ\n" +
                 "풀기: 7Z, ZIP, RAR, TAR, GZ, BZ2, XZ, ZST, ISO, CAB, ARJ, LZH, CPIO, RPM, DEB, WIM, DMG, VHD 등\n\n" +
                 "압축 엔진: 7-Zip (Igor Pavlov, GNU LGPL + unRAR 제한)\n7-Zip 소스: https://www.7-zip.org",
