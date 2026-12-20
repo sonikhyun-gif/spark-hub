@@ -232,6 +232,8 @@ namespace SparkZip
             ListResult r;
             string pw = null;
             bool compound = ArchiveNames.IsCompoundTar(path);
+            var log = OpLog.Start("open", path);
+            OpLog.Current = log;
             try
             {
                 r = compound ? SevenZip.ListCompound(path) : SevenZip.List(path, null);
@@ -246,12 +248,15 @@ namespace SparkZip
                     retry = true;
                 }
             }
-            finally { Cursor = Cursors.Default; }
+            catch (Exception ex) { OpLog.Current = null; log.Fail(ex.GetType().Name + ": " + ex.Message, ex.ToString(), "crash"); throw; }
+            finally { Cursor = Cursors.Default; OpLog.Current = null; }
             if (!r.Ok || (r.Entries.Count == 0 && r.ExitCode != 0))
             {
+                log.Fail("압축 파일을 열 수 없음 (" + Path.GetExtension(path) + ")", r.Error);
                 Ui.Error(this, Path.GetFileName(path) + "\n\n압축 파일을 열 수 없습니다. 지원하지 않는 형식이거나 손상된 파일입니다.");
                 return;
             }
+            log.Success();
             _archive = path; _password = pw; _compound = compound;
             _type = (r.Type ?? "").ToLowerInvariant();
             BuildTree(r.Entries);
@@ -377,7 +382,12 @@ namespace SparkZip
             var ctx = new JobContext { Token = System.Threading.CancellationToken.None, Progress = (p, f) => { }, AskPassword = (a, r) => Ui.AskPassword(this, a, r) };
             Cursor = Cursors.WaitCursor;
             RunResult res;
-            try { res = job.Execute(ctx); } finally { Cursor = Cursors.Default; }
+            var log = OpLog.Start("peek", _archive);
+            OpLog.Current = log;
+            try { res = job.Execute(ctx); }
+            catch (Exception ex) { OpLog.Current = null; log.Fail(ex.GetType().Name + ": " + ex.Message, ex.ToString(), "crash"); throw; }
+            finally { Cursor = Cursors.Default; OpLog.Current = null; }
+            if (res.Ok || res.Cancelled || res.WrongPassword) log.Success(); else log.Fail("항목 꺼내기 실패", res.Error);
             if (!res.Ok) { if (!res.Cancelled) Ui.Error(this, "꺼내지 못했습니다.\n" + res.Error); return null; }
             if (job.Password != null) _password = job.Password;
             return nodes.Select(n => Path.Combine(dir, n.Path)).Where(p => File.Exists(p) || Directory.Exists(p)).ToList();

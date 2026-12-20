@@ -22,6 +22,7 @@ namespace SparkZip
         public string ResultPath;  // what was created (for "open folder")
         public abstract RunResult Execute(JobContext ctx);
         public virtual bool IsExtract { get { return true; } }
+        public virtual string Operation { get { return GetType().Name; } }
     }
 
     public enum ExtractMode { Smart, OwnFolder, Into }
@@ -34,6 +35,8 @@ namespace SparkZip
         public List<string> OnlyPaths;      // Into only
         public OverwriteMode Overwrite = OverwriteMode.Rename;
         public string Password;
+
+        public override string Operation { get { return Mode == ExtractMode.Smart ? "x-smart" : Mode == ExtractMode.OwnFolder ? "x-folder" : "x-to"; } }
 
         public ExtractJob(string archive, ExtractMode mode, string dest = null)
         {
@@ -109,9 +112,12 @@ namespace SparkZip
         }
 
         public override bool IsExtract { get { return false; } }
+        public override string Operation { get { return "a-" + Options.Format.ToString().ToLowerInvariant(); } }
 
         public override RunResult Execute(JobContext ctx)
         {
+            OpLog.W("inputs: " + string.Join(" | ", Inputs) + "  ->  " + Options.OutputPath + "  level " + Options.Level
+                + (string.IsNullOrEmpty(Options.Password) ? "" : "  (password)") + (string.IsNullOrEmpty(Options.VolumeSize) ? "" : "  split " + Options.VolumeSize));
             ResultPath = Options.OutputPath;
             return Engine.Compress(Inputs, Options, ctx.Progress, ctx.Token);
         }
@@ -128,6 +134,7 @@ namespace SparkZip
             Title = title; Subject = subject; Args = args; WorkDir = workDir; Extract = extract;
         }
         public override bool IsExtract { get { return Extract; } }
+        public override string Operation { get { return Args.Count > 0 ? "raw-" + Args[0] : "raw"; } }
         public override RunResult Execute(JobContext ctx) { return SevenZip.Run(Args, WorkDir, ctx.Progress, ctx.Token); }
     }
 }

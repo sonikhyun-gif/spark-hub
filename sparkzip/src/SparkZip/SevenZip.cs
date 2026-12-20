@@ -111,8 +111,16 @@ namespace SparkZip
             return sb.ToString();
         }
 
+        static string ForLog(IEnumerable<string> args)
+        {
+            var masked = new List<string>();
+            foreach (var a in args) masked.Add(a.StartsWith("-p", StringComparison.Ordinal) && a.Length > 2 ? "-p***" : a);
+            return Join(masked);
+        }
+
         static Process Start(IEnumerable<string> args, string workDir, bool binaryStdout, bool redirectStdin)
         {
+            OpLog.W("7z " + ForLog(args) + "   (in " + workDir + ")");
             var psi = new ProcessStartInfo(ExePath, Join(args))
             {
                 UseShellExecute = false,
@@ -195,6 +203,7 @@ namespace SparkZip
                 res.Cancelled = ct.IsCancellationRequested;
                 res.Error = (err.ToString() + "\n" + outText.ToString()).Trim();
             }
+            OpLog.W("exit " + res.ExitCode + (res.Cancelled ? " (cancelled)" : "") + (res.Error.Length > 0 ? "\n" + res.Error : ""));
             return res;
         }
 
@@ -245,6 +254,7 @@ namespace SparkZip
                 res.ExitCode = Math.Max(p1.ExitCode, p2.ExitCode);
                 res.Error = (err1.ToString() + "\n" + err2.ToString()).Trim();
             }
+            OpLog.W("pipe exit " + res.ExitCode + (res.Cancelled ? " (cancelled)" : "") + (res.Error.Length > 0 ? "\n" + res.Error : ""));
             return res;
         }
 
@@ -270,6 +280,7 @@ namespace SparkZip
                 r.Error = err.ToString();
             }
             ParseSlt(output, r);
+            OpLog.W("list exit " + r.ExitCode + ", " + r.Entries.Count + " entries, type " + r.Type + (r.Error.Trim().Length > 0 ? "\n" + r.Error.Trim() : ""));
             if (output.IndexOf("Can not open encrypted archive", StringComparison.OrdinalIgnoreCase) >= 0
                 || output.IndexOf("Cannot open encrypted archive", StringComparison.OrdinalIgnoreCase) >= 0
                 || r.Error.IndexOf("Wrong password", StringComparison.OrdinalIgnoreCase) >= 0

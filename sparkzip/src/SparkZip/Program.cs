@@ -40,6 +40,16 @@ namespace SparkZip
                 }
             }
 
+            // Unexpected errors become error reports (sent on a later start).
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (s, e) =>
+            {
+                Reporter.Crash(e.Exception, "ui");
+                Ui.Error(null, "예상하지 못한 오류가 났습니다. 오류 기록을 남겼고, 다음에 SparkZip을 실행하면 개발자에게 자동으로 전달됩니다.\n\n" + e.Exception.Message);
+            };
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => { var ex = e.ExceptionObject as Exception; if (ex != null) Reporter.Crash(ex, "background"); };
+            Reporter.SendPendingInBackground();
+
             if (!SevenZip.Available)
             {
                 Ui.Error(null, "압축 엔진(7z.exe, 7z.dll)을 찾을 수 없습니다.\nSparkZip.exe와 같은 폴더에 있어야 합니다.\n\n" + SevenZip.ExePath);

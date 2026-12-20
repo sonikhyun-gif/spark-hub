@@ -124,8 +124,15 @@ namespace SparkZip
                 _pct = 0; _curFile = "";
                 var job = _jobs[_index];
                 RunResult r;
+                var log = OpLog.Start(job.Operation, job.Subject);
+                OpLog.Current = log;
+                Exception crash = null;
                 try { r = job.Execute(ctx); }
-                catch (Exception ex) { r = new RunResult { ExitCode = 2, Error = ex.Message }; }
+                catch (Exception ex) { crash = ex; r = new RunResult { ExitCode = 2, Error = ex.Message }; }
+                finally { OpLog.Current = null; }
+                if (crash != null) log.Fail(crash.GetType().Name + ": " + crash.Message, crash.ToString(), "crash");
+                else if (r.Ok || r.Cancelled || r.WrongPassword || UserCaused(r)) log.Success();
+                else log.Fail(Friendly(r).Split('\n')[0], r.Error);
                 if (r.Cancelled) { cancelled = true; job.ResultPath = null; break; }
                 if (!r.Ok)
                 {
@@ -143,6 +150,14 @@ namespace SparkZip
                 }
             }
             try { BeginInvoke((Action)(() => Finish(errors.ToString(), cancelled))); } catch { }
+        }
+
+        /// <summary>Failures that are about the user's files or PC, not SparkZip bugs: not reported.</summary>
+        static bool UserCaused(RunResult r)
+        {
+            string e = r.Error;
+            return e.IndexOf("There is not enough space", StringComparison.OrdinalIgnoreCase) >= 0
+                || e.IndexOf("파일을 찾을 수 없습니다", StringComparison.Ordinal) >= 0;
         }
 
         static string Friendly(RunResult r)

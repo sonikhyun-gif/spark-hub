@@ -66,6 +66,7 @@ namespace SparkZip
                 Try("shell registration", () => Shell(exe));
                 Try("install", () => InstallTest(dir, exe));
                 Try("update", () => UpdateTest(dir, exe));
+                Try("error reports", () => ErrorReportTest(dir));
                 Try("ui", () => UiSmoke(dir, src, inputs));
                 Try("cli batch", () => CliBatch(dir, src, exe));
             }
@@ -253,6 +254,79 @@ namespace SparkZip
             Check("install registers installed exe", string.Equals(ShellIntegration.RegisteredExe(), installed, StringComparison.OrdinalIgnoreCase), ShellIntegration.RegisteredExe());
             ShellIntegration.Unregister();
             Check("uninstall menu", !ShellIntegration.IsRegistered());
+        }
+
+        static string[] Pending() { return Directory.Exists(OpLog.PendingDir) ? Directory.GetFiles(OpLog.PendingDir, "*.json") : new string[0]; }
+
+        static void ErrorReportTest(string dir)
+        {
+            foreach (var f in Pending()) File.Delete(f);
+
+            var ok = OpLog.Start("x-smart", "ok.zip");
+            ok.Write("7z x -pSECRET1 ok.zip");
+            ok.Success();
+            Check("success log deleted right away", Pending().Length == 0 && !Directory.GetFiles(Path.Combine(OpLog.Root, "running")).Any());
+
+            var bad = OpLog.Start("a-zip", "bad");
+            bad.Write("7z a -tzip -pSECRET2 -mem=AES256 -- out.zip in");
+            bad.Fail("테스트 실패", "detail line\nsecond -pSECRET3");
+            var p = Pending();
+            string json = p.Length == 1 ? File.ReadAllText(p[0], Encoding.UTF8) : "";
+            Check("failure saved as report", p.Length == 1 && json.Contains("\"operation\":\"a-zip\"") && json.Contains("테스트 실패") && json.Contains("\"app\":\"sparkzip\""), json);
+            Check("passwords masked in report", json.Length > 0 && !json.Contains("SECRET") && json.Contains("-p***"), json);
+
+            // A log left behind by a process that no longer exists -> crash report.
+            string running = Path.Combine(OpLog.Root, "running");
+            Directory.CreateDirectory(running);
+            File.WriteAllText(Path.Combine(running, "20260101-000000_999999_x-folder_abcdef.log"), "started\n");
+            Check("abandoned log becomes crash report", OpLog.CollectAbandoned() == 1 && Pending().Length == 2);
+
+            // A real failing job through the progress window.
+            string junk = Path.Combine(dir, "broken.zip");
+            File.WriteAllBytes(junk, Encoding.ASCII.GetBytes("PK\u0003\u0004 this is not really a zip file at all"));
+            using (var pf = new ProgressForm(new List<Job> { new ExtractJob(junk, ExtractMode.Smart) }))
+            {
+                var timer = new System.Windows.Forms.Timer { Interval = 8000 };
+                timer.Tick += (s, e) => { timer.Stop(); pf.Close(); };
+                timer.Start();
+                pf.ShowDialog();
+                timer.Stop();
+            }
+            Check("failed extract job reported", Pending().Length == 3 && Pending().Any(f => File.ReadAllText(f, Encoding.UTF8).Contains("\"operation\":\"x-smart\"")));
+
+            // Server unreachable: keep everything for next time.
+            Check("server down keeps reports", Reporter.SendPending("http://127.0.0.1:1", 2000) == 0 && Pending().Length == 3);
+
+            // Fake error server.
+            var got = new List<string>();
+            int port = 19000 + new Random().Next(1000);
+            var http = new System.Net.HttpListener();
+            http.Prefixes.Add("http://localhost:" + port + "/");
+            http.Start();
+            var th = new Thread(() =>
+            {
+                try
+                {
+                    while (http.IsListening)
+                    {
+                        var c = http.GetContext();
+                        using (var r = new StreamReader(c.Request.InputStream, Encoding.UTF8)) lock (got) got.Add(c.Request.HttpMethod + " " + c.Request.Url.AbsolutePath + " " + r.ReadToEnd());
+                        var b = Encoding.UTF8.GetBytes("{\"ok\":true}");
+                        c.Response.StatusCode = 201;
+                        c.Response.OutputStream.Write(b, 0, b.Length);
+                        c.Response.Close();
+                    }
+                }
+                catch { }
+            }) { IsBackground = true };
+            th.Start();
+            try
+            {
+                int sent = Reporter.SendPending("http://localhost:" + port);
+                Check("reports sent and deleted", sent == 3 && Pending().Length == 0 && got.Count == 3, "sent=" + sent + " left=" + Pending().Length);
+                Check("POST /api/reports with JSON", got.All(g => g.StartsWith("POST /api/reports {")) && got.Any(g => g.Contains("\"kind\":\"crash\"")), string.Join(" || ", got.Select(g => g.Substring(0, Math.Min(120, g.Length)))));
+            }
+            finally { http.Stop(); }
         }
 
         static void UpdateTest(string dir, string exe)

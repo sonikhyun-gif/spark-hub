@@ -134,7 +134,13 @@ namespace SparkZip
                     BeginInvoke((Action)(() =>
                     {
                         if (err is OperationCanceledException) return;
-                        if (err != null) { Fail("업데이트하지 못했습니다.", err.Message); return; }
+                        if (err != null)
+                        {
+                            if (!(err is System.Net.WebException))
+                                Reporter.Save(Guid.NewGuid().ToString(), "operation", "update", "업데이트 실패: " + err.Message, err.ToString(), "");
+                            Fail("업데이트하지 못했습니다.", err.Message);
+                            return;
+                        }
                         _title.Text = "설치하는 중...";
                         try
                         {

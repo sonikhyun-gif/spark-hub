@@ -39,6 +39,15 @@ namespace SparkZip
             get { var v = Get("PortalUrl", "") as string; return string.IsNullOrWhiteSpace(v) ? DefaultPortalUrl : v.Trim().TrimEnd('/'); }
             set { Set("PortalUrl", value == null || value.Trim().TrimEnd('/') == DefaultPortalUrl ? "" : value.Trim().TrimEnd('/')); }
         }
+        /// <summary>Error report server (sparkzip item on the DGX, reached over Tailscale).</summary>
+        public const string DefaultReportUrl = "http://100.100.251.31:8156";
+        public static string ReportUrl
+        {
+            get { var v = Get("ReportUrl", "") as string; return string.IsNullOrWhiteSpace(v) ? DefaultReportUrl : v.Trim().TrimEnd('/'); }
+            set { Set("ReportUrl", value == null || value.Trim().TrimEnd('/') == DefaultReportUrl ? "" : value.Trim().TrimEnd('/')); }
+        }
+        public static bool SendErrorReports { get { return GetBool("SendErrorReports", true); } set { SetBool("SendErrorReports", value); } }
+
         public static bool AutoCheckUpdates { get { return GetBool("AutoCheckUpdates", true); } set { SetBool("AutoCheckUpdates", value); } }
         public static string LastUpdateCheck { get { return Get("LastUpdateCheck", "") as string ?? ""; } set { Set("LastUpdateCheck", value ?? ""); } }
 

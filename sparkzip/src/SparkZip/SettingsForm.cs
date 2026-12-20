@@ -6,8 +6,8 @@ namespace SparkZip
 {
     public sealed class SettingsForm : Form
     {
-        readonly CheckBox _menu, _classic, _openX, _openA, _close, _autoUpd;
-        readonly TextBox _portal;
+        readonly CheckBox _menu, _classic, _openX, _openA, _close, _autoUpd, _report;
+        readonly TextBox _portal, _reportUrl;
         readonly ComboBox _overwrite, _format, _level;
         readonly string _exe;
 
@@ -19,7 +19,7 @@ namespace SparkZip
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             BackColor = Color.White;
-            ClientSize = new Size(480, 558);
+            ClientSize = new Size(480, 634);
 
             int y = 16;
             Func<string, GroupBox> G = (t) => new GroupBox { Text = t, Location = new Point(16, y), Width = 448 };
@@ -60,18 +60,23 @@ namespace SparkZip
             g3.Controls.AddRange(new Control[] { _format, _level, _openA });
             y += g3.Height + 10;
 
-            var g4 = G("업데이트");
+            var g4 = G("업데이트와 오류 신고");
             g4.Controls.Add(new Label { Text = "portal 주소", Location = new Point(14, 30), AutoSize = true });
             _portal = new TextBox { Location = new Point(160, 26), Width = 270 };
-            _autoUpd = new CheckBox { Text = "시작할 때 새 버전 확인 (하루 한 번)", Location = new Point(14, 58), AutoSize = true };
-            g4.Height = 90;
-            g4.Controls.AddRange(new Control[] { _portal, _autoUpd });
+            _autoUpd = new CheckBox { Text = "시작할 때 새 버전 확인 (하루 한 번)", Location = new Point(14, 56), AutoSize = true };
+            _report = new CheckBox { Text = "오류가 나면 기록해 두었다가 다음 실행 때 자동으로 보내기", Location = new Point(14, 82), AutoSize = true };
+            g4.Controls.Add(new Label { Text = "오류 접수 주소", Location = new Point(14, 112), AutoSize = true });
+            _reportUrl = new TextBox { Location = new Point(160, 108), Width = 270 };
+            var logs = new LinkLabel { Text = "오류 기록 폴더 열기", Location = new Point(160, 138), AutoSize = true };
+            logs.LinkClicked += (s2, e2) => { System.IO.Directory.CreateDirectory(OpLog.Root); Ui.OpenFolder(OpLog.Root); };
+            g4.Height = 166;
+            g4.Controls.AddRange(new Control[] { _portal, _autoUpd, _report, _reportUrl, logs });
             y += g4.Height + 10;
 
             _close = new CheckBox { Text = "작업이 끝나면 진행 창 자동으로 닫기", Location = new Point(24, y), AutoSize = true };
 
-            var ok = Ui.MakeButton("확인", true); ok.Location = new Point(272, 512);
-            var cancel = Ui.MakeButton("취소"); cancel.Location = new Point(376, 512); cancel.DialogResult = DialogResult.Cancel;
+            var ok = Ui.MakeButton("확인", true); ok.Location = new Point(272, 588);
+            var cancel = Ui.MakeButton("취소"); cancel.Location = new Point(376, 588); cancel.DialogResult = DialogResult.Cancel;
             ok.Click += (s, e) => Save();
             Controls.AddRange(new Control[] { g1, g2, g3, g4, _close, ok, cancel });
             AcceptButton = ok; CancelButton = cancel;
@@ -86,6 +91,8 @@ namespace SparkZip
             _close.Checked = Settings.CloseWhenDone;
             _portal.Text = Settings.PortalUrl;
             _autoUpd.Checked = Settings.AutoCheckUpdates;
+            _report.Checked = Settings.SendErrorReports;
+            _reportUrl.Text = Settings.ReportUrl;
         }
 
         void Save()
@@ -113,6 +120,8 @@ namespace SparkZip
             Settings.CloseWhenDone = _close.Checked;
             Settings.PortalUrl = _portal.Text;
             Settings.AutoCheckUpdates = _autoUpd.Checked;
+            Settings.SendErrorReports = _report.Checked;
+            Settings.ReportUrl = _reportUrl.Text;
             DialogResult = DialogResult.OK;
             Close();
         }

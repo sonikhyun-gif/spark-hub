@@ -8,7 +8,7 @@
     <RootNamespace>SparkZip</RootNamespace>
     <ApplicationIcon>SparkZip.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.1.1</Version>
+    <Version>1.2.0</Version>
     <Product>SparkZip</Product>
     <Company>SparkZip</Company>
     <Copyright>SparkZip</Copyright>
