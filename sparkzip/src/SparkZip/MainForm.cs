@@ -565,7 +565,7 @@ namespace SparkZip
         {
             string ver = typeof(MainForm).Assembly.GetName().Version.ToString(3);
             MessageBox.Show(this,
-                "SparkZip " + ver + "  (업데이트: " + Settings.PortalUrl + ")\n가볍고 빠른 Windows 압축 프로그램\n\n" +
+                "SparkZip " + ver + "\n가볍고 빠른 Windows 압축 프로그램\n\n" +
                 "압축: ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ\n" +
                 "풀기: 7Z, ZIP, RAR, TAR, GZ, BZ2, XZ, ZST, ISO, CAB, ARJ, LZH, CPIO, RPM, DEB, WIM, DMG, VHD 등\n\n" +
                 "압축 엔진: 7-Zip (Igor Pavlov, GNU LGPL + unRAR 제한)\n7-Zip 소스: https://www.7-zip.org",

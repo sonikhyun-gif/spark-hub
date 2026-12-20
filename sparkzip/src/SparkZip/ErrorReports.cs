@@ -229,7 +229,7 @@ namespace SparkZip
                     // 4xx other than 408/429: the server will never take this one; drop it.
                     if (resp != null && (int)resp.StatusCode >= 400 && (int)resp.StatusCode < 500 && (int)resp.StatusCode != 408 && (int)resp.StatusCode != 429)
                     { try { File.Delete(f); } catch { } continue; }
-                    break; // server unreachable (Tailscale off): try again next start
+                    break; // server unreachable: try again next start
                 }
                 catch { }
             }

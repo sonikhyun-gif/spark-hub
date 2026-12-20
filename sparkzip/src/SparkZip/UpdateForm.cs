@@ -61,17 +61,16 @@ namespace SparkZip
 
         void StartCheck()
         {
-            string url = Settings.PortalUrl;
             new Thread(() =>
             {
                 UpdateInfo info = null; Exception err = null;
-                try { info = Updater.Check(url); } catch (Exception ex) { err = ex; }
+                try { info = Updater.CheckDefault(); } catch (Exception ex) { err = ex; }
                 try
                 {
                     BeginInvoke((Action)(() =>
                     {
                         Settings.LastUpdateCheck = DateTime.Today.ToString("yyyy-MM-dd");
-                        if (err != null) { Fail("업데이트 서버에 연결하지 못했습니다.", err.Message + "\r\n\r\nportal 주소: " + url + "\r\nTailscale이 켜져 있는지 확인하세요. 주소는 [설정]에서 바꿀 수 있습니다."); return; }
+                        if (err != null) { Fail("업데이트 서버에 연결하지 못했습니다.", "인터넷 연결을 확인한 뒤 다시 시도하세요.\r\n\r\n" + err.Message); return; }
                         _info = info;
                         ShowInfo();
                     }));
@@ -164,12 +163,11 @@ namespace SparkZip
             if (!Settings.AutoCheckUpdates) return;
             string today = DateTime.Today.ToString("yyyy-MM-dd");
             if (Settings.LastUpdateCheck == today) return;
-            string url = Settings.PortalUrl;
             new Thread(() =>
             {
                 try
                 {
-                    var info = Updater.Check(url);
+                    var info = Updater.CheckDefault();
                     owner.BeginInvoke((Action)(() =>
                     {
                         Settings.LastUpdateCheck = today;

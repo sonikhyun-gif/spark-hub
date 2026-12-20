@@ -31,6 +31,10 @@ namespace SparkZip
     {
         public const string AppId = "sparkzip";
 
+        /// <summary>Fixed update server (the Spark portal behind this domain). Not shown or editable in the app.</summary>
+        const string UpdateHost = "update.sonic.pe.kr";
+        static readonly string[] UpdateBases = { "https://" + UpdateHost, "http://" + UpdateHost };
+
         public static Version Current { get { return Assembly.GetExecutingAssembly().GetName().Version; } }
         public static string CurrentText { get { return Current.ToString(3); } }
         public static int Code(Version v) { return v.Major * 10000 + v.Minor * 100 + Math.Max(0, v.Build); }
@@ -64,7 +68,9 @@ namespace SparkZip
             string ver = Str(json, "versionName");
             if (!string.IsNullOrEmpty(ver)) info.Version = new Version(ver.TrimStart('v', 'V'));
             int code; if (int.TryParse(Raw(json, "versionCode"), out code)) info.VersionCode = code;
-            string url = Str(json, "latestUrl") ?? Str(json, "url");
+            // Prefer the path the server gives, resolved against the address we actually reached,
+            // so the download goes through the same domain as the check.
+            string url = Str(json, "url") ?? Str(json, "latestUrl");
             if (!string.IsNullOrEmpty(url)) info.Url = new Uri(new Uri(apiUrl), url).ToString();
             info.Sha256 = (Str(json, "sha256") ?? "").ToLowerInvariant();
             info.Notes = Str(json, "notes") ?? "";
@@ -92,6 +98,18 @@ namespace SparkZip
         {
             string api = ApiUrl(portalBase);
             return Parse(Get(api, timeoutMs), api);
+        }
+
+        /// <summary>Checks the fixed update server (HTTPS first, then HTTP).</summary>
+        public static UpdateInfo CheckDefault(int timeoutMs = 8000)
+        {
+            Exception last = null;
+            foreach (var b in UpdateBases)
+            {
+                try { return Check(b, timeoutMs); }
+                catch (Exception ex) { last = ex; }
+            }
+            throw last;
         }
 
         public static bool IsNewer(UpdateInfo info)

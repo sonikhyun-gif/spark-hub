@@ -32,14 +32,7 @@ namespace SparkZip
         public static bool CloseWhenDone { get { return GetBool("CloseWhenDone", true); } set { SetBool("CloseWhenDone", value); } }
         public static bool FirstRunDone { get { return GetBool("FirstRunDone", false); } set { SetBool("FirstRunDone", value); } }
 
-        /// <summary>Spark portal that hosts SparkZip updates (/api/apps/sparkzip/latest), reached over Tailscale.</summary>
-        public const string DefaultPortalUrl = "http://100.100.251.31:1156";
-        public static string PortalUrl
-        {
-            get { var v = Get("PortalUrl", "") as string; return string.IsNullOrWhiteSpace(v) ? DefaultPortalUrl : v.Trim().TrimEnd('/'); }
-            set { Set("PortalUrl", value == null || value.Trim().TrimEnd('/') == DefaultPortalUrl ? "" : value.Trim().TrimEnd('/')); }
-        }
-        /// <summary>Error report server (sparkzip item on the DGX, reached over Tailscale).</summary>
+        /// <summary>Error report server (sparkzip item on the DGX).</summary>
         public const string DefaultReportUrl = "http://100.100.251.31:8350";
         public static string ReportUrl
         {
