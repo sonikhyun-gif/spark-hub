@@ -53,17 +53,18 @@
           <button data-cmd="insertOrderedList" title="번호 목록">1. 목록</button>
         </div>
         <div id="draw-tools" class="group" hidden>
-          <div class="seg" id="tools">
-            <button data-tool="pen">펜</button>
-            <button data-tool="brush">붓</button>
-            <button data-tool="hl">형광펜</button>
-            <button data-tool="eraser">지우개</button>
-          </div>
+          <div class="seg" id="tools"></div>
+          <button id="btn-color" type="button" title="색 고르기" aria-label="색 고르기"></button>
           <div id="swatches"></div>
-          <input id="color" type="color" title="다른 색">
           <label class="width">굵기 <input id="width" type="range" min="1" max="40" step="0.5"></label>
+          <label class="width" id="alpha-wrap">진하기 <input id="alpha" type="range" min="10" max="100" step="5"></label>
+          <canvas id="preview" width="180" height="68" title="미리보기"></canvas>
           <label class="check"><input id="finger" type="checkbox"> 손가락으로 쓰기</label>
         </div>
+      </div>
+      <div id="color-pop" hidden>
+        <div id="color-grid"></div>
+        <label class="custom">직접 고르기 <input id="color" type="color"></label>
       </div>
       <div id="scroll">
         <div id="ink"></div>

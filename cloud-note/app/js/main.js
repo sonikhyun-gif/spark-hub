@@ -1,5 +1,5 @@
 import { getNote, allNotes, saveLocal, newId, loadSettings, saveSettings } from './store.js';
-import { Ink, PAGE_W, palette, inkBottom } from './ink.js';
+import { Ink, PAGE_W, COLOR_ROWS, HL_COLORS, TOOLS, inkBottom, drawStroke, sampleStroke } from './ink.js';
 import { onSync, syncNow, scheduleSync, setBeforeSync } from './sync.js';
 import { driveBegin, drivePoll, sftpRun } from './cloud.js';
 import { sendToNotion, notionTest } from './notion.js';
@@ -87,7 +87,7 @@ $('#search').addEventListener('input', renderList);
 const ink = new Ink({
   scroll, wrap, host: $('#ink'),
   onChange: () => { markDirty(); layout(); },
-  onPen: () => { $('#finger').checked = false; toast('펜을 감지했습니다. 이제 손가락은 화면을 미는 데 씁니다.'); },
+  onPen: () => { $('#finger').checked = false; toast('펜을 감지했습니다. 이제 손가락은 화면을 밀 때만 쓰고, 펜을 쓰는 동안 손바닥은 무시합니다.', 4000); },
 });
 
 let lastSize = '';
@@ -173,26 +173,55 @@ $('#text-tools').addEventListener('click', e => {
   markDirty(); layout();
 });
 
-// 손글씨 도구
+// 손글씨 도구와 팔레트
+const pop = $('#color-pop'), grid = $('#color-grid');
+for (const [t, label] of Object.entries(TOOLS)) { const b = document.createElement('button'); b.dataset.tool = t; b.textContent = label; $('#tools').append(b); }
+const swatch = (col, cur) => { const b = document.createElement('button'); b.type = 'button'; b.style.background = col; b.dataset.c = col; b.title = col; b.classList.toggle('on', col === cur); return b; };
 function renderTools() {
-  const t = ink.tool, c = ink.cfg[t];
+  const t = ink.tool, c = ink.cfg[t], eraser = t === 'eraser';
   for (const b of $('#tools').children) b.classList.toggle('on', b.dataset.tool === t);
-  const sw = $('#swatches'); sw.replaceChildren();
-  sw.hidden = $('#color').hidden = t === 'eraser';
-  if (t !== 'eraser') {
-    for (const col of palette(t)) {
-      const b = document.createElement('button'); b.type = 'button'; b.style.background = col; b.dataset.c = col; b.title = col;
-      b.classList.toggle('on', col === c.c); sw.append(b);
-    }
-    $('#color').value = c.c;
-  }
+  for (const id of ['#btn-color', '#swatches', '#alpha-wrap', '#preview']) $(id).hidden = eraser;
+  if (eraser) pop.hidden = true;
   $('#width').value = c.w;
   $('#finger').checked = ink.fingerDraw;
+  if (eraser) return;
+  $('#btn-color').style.background = c.c;
+  $('#alpha').value = Math.round(c.a * 100);
+  $('#color').value = c.c;
+  // 도구 막대에는 최근 쓴 색, 펼친 색상표에는 전체 색.
+  $('#swatches').replaceChildren(...(t === 'hl' ? HL_COLORS.slice(0, 5) : ink.cfg.recent).map(col => swatch(col, c.c)));
+  grid.replaceChildren();
+  const rows = t === 'hl' ? [HL_COLORS, ...COLOR_ROWS] : [...COLOR_ROWS, HL_COLORS];
+  rows.forEach((row, i) => {
+    if ((t === 'hl' && i === 1) || (t !== 'hl' && i === rows.length - 1)) { const g = document.createElement('div'); g.className = 'gap'; grid.append(g); }
+    grid.append(...row.map(col => swatch(col, c.c)));
+  });
+  // 미리보기: 지금 설정으로 그은 견본 획
+  const pv = $('#preview'), ctx = pv.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, pv.width, pv.height); ctx.setTransform(2, 0, 0, 2, 0, 0);
+  drawStroke(ctx, sampleStroke(c, t, pv.width / 2, pv.height / 2));
+}
+function setColor(col) {
+  const t = ink.tool;
+  ink.cfg[t].c = col;
+  if (t !== 'hl') ink.cfg.recent = [col, ...ink.cfg.recent.filter(x => x !== col)].slice(0, 6);
+  ink.saveCfg(); renderTools();
 }
 $('#tools').addEventListener('click', e => { const t = e.target.closest('button')?.dataset.tool; if (t) { ink.tool = t; renderTools(); } });
-$('#swatches').addEventListener('click', e => { const c = e.target.dataset.c; if (c) { ink.cfg[ink.tool].c = c; ink.saveCfg(); renderTools(); } });
-$('#color').addEventListener('input', e => { ink.cfg[ink.tool].c = e.target.value; ink.saveCfg(); renderTools(); });
-$('#width').addEventListener('input', e => { ink.cfg[ink.tool].w = +e.target.value; ink.saveCfg(); });
+$('#swatches').addEventListener('click', e => { if (e.target.dataset.c) { ink.cfg[ink.tool].c = e.target.dataset.c; ink.saveCfg(); renderTools(); } });
+grid.addEventListener('click', e => { if (e.target.dataset.c) { setColor(e.target.dataset.c); pop.hidden = true; } });
+$('#btn-color').addEventListener('click', e => {
+  pop.hidden = !pop.hidden;
+  if (pop.hidden) return;
+  // 색 버튼 바로 아래에 펼친다. 화면 밖으로 나가면 안쪽으로 당긴다.
+  const ed = $('#editor').getBoundingClientRect(), r = e.currentTarget.getBoundingClientRect();
+  pop.style.top = r.bottom - ed.top + 6 + 'px';
+  pop.style.left = Math.max(8, Math.min(r.left - ed.left - 8, ed.width - pop.offsetWidth - 8)) + 'px';
+});
+$('#color').addEventListener('change', e => setColor(e.target.value));
+addEventListener('pointerdown', e => { if (!pop.hidden && !e.target.closest('#color-pop,#btn-color')) pop.hidden = true; }, true);
+$('#width').addEventListener('input', e => { ink.cfg[ink.tool].w = +e.target.value; ink.saveCfg(); renderTools(); });
+$('#alpha').addEventListener('input', e => { ink.cfg[ink.tool].a = e.target.value / 100; ink.saveCfg(); renderTools(); });
 $('#finger').addEventListener('change', e => { ink.fingerDraw = e.target.checked; });
 
 const undo = () => mode === 'draw' ? ink.undo() : (text.focus(), document.execCommand('undo'));
