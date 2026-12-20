@@ -40,7 +40,7 @@ namespace SparkZip
             set { Set("PortalUrl", value == null || value.Trim().TrimEnd('/') == DefaultPortalUrl ? "" : value.Trim().TrimEnd('/')); }
         }
         /// <summary>Error report server (sparkzip item on the DGX, reached over Tailscale).</summary>
-        public const string DefaultReportUrl = "http://100.100.251.31:8156";
+        public const string DefaultReportUrl = "http://100.100.251.31:8350";
         public static string ReportUrl
         {
             get { var v = Get("ReportUrl", "") as string; return string.IsNullOrWhiteSpace(v) ? DefaultReportUrl : v.Trim().TrimEnd('/'); }

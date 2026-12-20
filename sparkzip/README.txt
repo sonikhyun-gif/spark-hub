@@ -33,6 +33,11 @@ SparkZip - 가볍고 빠른 Windows 압축 프로그램
 - Spark portal(Tailscale, http://100.100.251.31:1156)에서 새 버전을 받아 SHA-256 확인 후 자동 설치·재시작
 - portal 주소는 [설정]에서 바꿀 수 있습니다. Tailscale이 꺼져 있으면 조용히 넘어갑니다.
 
+[오류 신고]
+- 작업이 실패하거나 프로그램이 비정상 종료되면 그 작업의 로그를 %LOCALAPPDATA%\SparkZip\logs\pending 에 남깁니다.
+  (성공한 작업의 로그는 바로 지웁니다. 암호는 기록하지 않습니다.)
+- 다음에 SparkZip을 실행하면 오류 접수 서버로 보내고 지웁니다. [설정]에서 끌 수 있습니다.
+
 [제거]
 Windows 설정 > 앱 > 설치된 앱 > SparkZip > 제거
 
