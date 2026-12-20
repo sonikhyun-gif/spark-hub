@@ -14,11 +14,12 @@ export function drawStroke(ctx, s) {
   ctx.globalAlpha = s.t === 'hl' ? 0.45 : 1;
   ctx.lineJoin = 'round';
   ctx.lineCap = s.t === 'hl' ? 'butt' : 'round';
-  const bw = i => s.t === 'brush' ? s.w * (0.2 + 1.3 * p[i * 3 + 2]) : s.w;
+  // 필압(0~1)에 따른 굵기. 붓은 변화가 크고, 펜은 필압 0.5일 때 설정한 굵기 그대로다.
+  const bw = i => s.t === 'brush' ? s.w * (0.2 + 1.3 * p[i * 3 + 2]) : s.t === 'pen' ? s.w * (0.4 + 1.2 * p[i * 3 + 2]) : s.w;
   if (n === 1) {
     ctx.beginPath(); ctx.arc(p[0], p[1], bw(0) / 2, 0, 7); ctx.fill();
-  } else if (s.t === 'brush') {
-    // 붓: 구간마다 필압(또는 속도)에 따라 굵기를 바꾼다.
+  } else if (s.t !== 'hl') {
+    // 펜·붓: 구간마다 필압에 따라 굵기를 바꾼다.
     for (let i = 0; i < n; i++) {
       const x = p[i * 3], y = p[i * 3 + 1];
       const ax = i ? (p[i * 3 - 3] + x) / 2 : x, ay = i ? (p[i * 3 - 2] + y) / 2 : y;
@@ -45,7 +46,7 @@ export function bbox(s) {
   if (!b) {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     for (let i = 0; i < s.p.length; i += 3) { x0 = Math.min(x0, s.p[i]); x1 = Math.max(x1, s.p[i]); y0 = Math.min(y0, s.p[i + 1]); y1 = Math.max(y1, s.p[i + 1]); }
-    const m = s.w * (s.t === 'brush' ? 0.8 : 0.5) + 1;
+    const m = s.w * (s.t === 'hl' ? 0.5 : 0.8) + 1;
     boxes.set(s, b = [x0 - m, y0 - m, x1 + m, y1 + m]);
   }
   return b;
@@ -142,13 +143,18 @@ export class Ink {
     const [x, y] = this.pos(e);
     if (this.tool === 'eraser') { this.erasing = []; this.erase(x, y); return; }
     const c = this.cfg[this.tool];
-    this.simP = 0.35; this.lastT = e.timeStamp;
+    this.simP = 0.35; this.penP = null; this.lastT = e.timeStamp;
     this.cur = { t: this.tool, c: c.c, w: c.w, p: [r1(x), r1(y), this.pressure(e, 0)] };
     this.drawLive();
   }
   pressure(e, dist) {
-    if (e.pointerType === 'pen' && e.pressure > 0) return Math.round(e.pressure * 100) / 100;
-    // 필압이 없는 입력은 속도로 흉내 낸다. 빠를수록 가늘게.
+    // 펜 입력은 실제 필압을 쓴다. 값이 튀지 않게 조금 부드럽게 따라간다.
+    if (e.pointerType === 'pen' && e.pressure > 0) {
+      this.penP = this.penP == null ? e.pressure : this.penP + (e.pressure - this.penP) * 0.6;
+      return Math.round(this.penP * 100) / 100;
+    }
+    // 필압이 없는 입력(마우스·손가락): 펜 도구는 일정한 굵기, 붓은 속도로 흉내 낸다. 빠를수록 가늘게.
+    if (this.tool !== 'brush') return 0.5;
     const dt = Math.max(1, e.timeStamp - this.lastT);
     const target = Math.max(0.15, Math.min(1, 1 - dist / dt / 1.6));
     this.simP += (target - this.simP) * 0.3;
