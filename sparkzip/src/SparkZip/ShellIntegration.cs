@@ -12,8 +12,12 @@ namespace SparkZip
     public static class ShellIntegration
     {
         const string Classes = @"Software\Classes\";
-        const string CompressVerb = "SparkZip.Compress";
-        const string ExtractVerb = "SparkZip.Extract";
+        // Both cascades live under the same key (*\shell) so Explorer lists them on adjacent lines,
+        // extract first. Registry key names decide the order.
+        const string ExtractVerb = "SparkZip.1Extract";
+        const string CompressVerb = "SparkZip.2Compress";
+        const string LegacyCompressVerb = "SparkZip.Compress"; // v1.0–1.1
+        const string LegacyExtractVerb = "SparkZip.Extract";   // v1.0–1.1 (under SystemFileAssociations)
         const string ProgId = "SparkZip.Archive";
         const string Win11ClassicKey = @"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}";
 
@@ -97,9 +101,11 @@ namespace SparkZip
                     foreach (var ext in ArchiveNames.ExtractExtensions) st.SetValue("." + ext, "");
             }
 
+            Cascade(Classes + @"*\shell\" + ExtractVerb, "SparkZip 압축 풀기", exe, extractItems);
+            using (var k = Registry.CurrentUser.OpenSubKey(Classes + @"*\shell\" + ExtractVerb, true))
+                k.SetValue("AppliesTo", AppliesToArchives());
             foreach (var ext in ArchiveNames.ExtractExtensions)
             {
-                Cascade(Classes + @"SystemFileAssociations\." + ext + @"\shell\" + ExtractVerb, "SparkZip 압축 풀기", exe, extractItems);
                 using (var ow = Registry.CurrentUser.CreateSubKey(Classes + "." + ext + @"\OpenWithProgids"))
                     ow.SetValue(ProgId, new byte[0], RegistryValueKind.None);
             }
@@ -112,12 +118,15 @@ namespace SparkZip
         {
             var cu = Registry.CurrentUser;
             Del(cu, Classes + @"*\shell\" + CompressVerb);
+            Del(cu, Classes + @"*\shell\" + ExtractVerb);
             Del(cu, Classes + @"Directory\shell\" + CompressVerb);
+            Del(cu, Classes + @"*\shell\" + LegacyCompressVerb);
+            Del(cu, Classes + @"Directory\shell\" + LegacyCompressVerb);
             Del(cu, Classes + ProgId);
             Del(cu, Classes + @"Applications\SparkZip.exe");
             foreach (var ext in ArchiveNames.ExtractExtensions)
             {
-                Del(cu, Classes + @"SystemFileAssociations\." + ext + @"\shell\" + ExtractVerb);
+                Del(cu, Classes + @"SystemFileAssociations\." + ext + @"\shell\" + LegacyExtractVerb);
                 try
                 {
                     using (var ow = cu.OpenSubKey(Classes + "." + ext + @"\OpenWithProgids", true))
@@ -126,6 +135,14 @@ namespace SparkZip
                 catch { }
             }
             if (notify) Notify();
+        }
+
+        /// <summary>AQS condition that shows the extract menu only on archive files.</summary>
+        public static string AppliesToArchives()
+        {
+            var parts = new System.Collections.Generic.List<string>();
+            foreach (var ext in ArchiveNames.ExtractExtensions) parts.Add("System.FileExtension:=." + ext);
+            return string.Join(" OR ", parts);
         }
 
         static void Del(RegistryKey root, string path)

@@ -217,16 +217,30 @@ namespace SparkZip
         static void Shell(string exe)
         {
             bool was = ShellIntegration.IsRegistered();
+            // A v1.1 layout left behind must be cleaned up by Register().
+            using (var old = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\SystemFileAssociations\.rar\shell\SparkZip.Extract\shell\1smart\command")) old.SetValue("", "x");
+            using (var old = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\*\shell\SparkZip.Compress")) old.SetValue("MUIVerb", "x");
             ShellIntegration.Register(exe);
             Check("registered", ShellIntegration.IsRegistered());
-            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\SystemFileAssociations\.rar\shell\SparkZip.Extract\shell\1smart\command"))
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\*\shell\SparkZip.1Extract"))
+            {
+                string at = k == null ? null : k.GetValue("AppliesTo") as string;
+                Check("extract menu limited to archives", at != null && at.Contains("System.FileExtension:=.rar") && at.Contains(" OR "), at);
+            }
+            Check("extract and compress adjacent (same key, extract first)",
+                string.CompareOrdinal("SparkZip.1Extract", "SparkZip.2Compress") < 0);
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\SystemFileAssociations\.rar\shell\SparkZip.Extract"))
+                Check("old v1.1 extract menu removed", k == null);
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\*\shell\SparkZip.Compress"))
+                Check("old v1.1 compress menu removed", k == null);
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\*\shell\SparkZip.1Extract\shell\1smart\command"))
                 Check("rar extract verb", k != null && ((string)k.GetValue("")).Contains("x-smart"), k == null ? "missing" : (string)k.GetValue(""));
-            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\Directory\shell\SparkZip.Compress\shell\2zip\command"))
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\Directory\shell\SparkZip.2Compress\shell\2zip\command"))
                 Check("folder compress verb", k != null && ((string)k.GetValue("")).Contains("a-zip"));
             Check("registered exe path", string.Equals(ShellIntegration.RegisteredExe(), exe, StringComparison.OrdinalIgnoreCase), ShellIntegration.RegisteredExe());
             ShellIntegration.Unregister();
             Check("unregistered", !ShellIntegration.IsRegistered());
-            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\SystemFileAssociations\.zip\shell\SparkZip.Extract"))
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\*\shell\SparkZip.1Extract"))
                 Check("extract verb removed", k == null);
             if (was) ShellIntegration.Register(exe);
         }

@@ -1,5 +1,9 @@
 # SparkZip 변경 기록
 
+## v1.1.1 — 2026-12-20
+- 변경: 우클릭 메뉴에서 「SparkZip 압축 풀기」와 「SparkZip 압축하기」가 바로 위아래 줄에 붙어 나오도록 등록 위치를 합침 (압축 파일에서는 풀기가 위)
+- 수정: 이전 버전의 메뉴 등록은 업데이트할 때 자동으로 정리
+
 ## v1.1.0 — 2026-12-20
 - 추가: 「업데이트」 버튼과 시작할 때 새 버전 확인 (Spark portal `/api/apps/sparkzip/latest`, Tailscale)
 - 추가: 설치 파일 한 개(`SparkZip-Setup-x.y.z.exe`)로 배포. 7-Zip 엔진을 exe 안에 넣음, `/SILENT` 조용한 설치 지원
