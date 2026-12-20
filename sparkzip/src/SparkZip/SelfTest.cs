@@ -56,6 +56,7 @@ namespace SparkZip
                 }
                 Try("single folder", () => SingleFolder(dir, src));
                 Try("passwords", () => Passwords(dir, src, inputs));
+                Try("zip korean password", () => ZipKoreanPassword(dir, inputs));
                 Try("split volumes", () => Split(dir, src));
                 Try("batch volumes filter", () =>
                 {
@@ -170,14 +171,15 @@ namespace SparkZip
             foreach (var f in new[] { CompressFormat.SevenZip, CompressFormat.Zip })
             {
                 string arc = Path.Combine(outDir, "secret" + CompressOptions.Extension(f));
-                var r = Engine.Compress(inputs, new CompressOptions { Format = f, Password = "비밀 pass!", EncryptNames = true, OutputPath = arc }, NoProgress, CancellationToken.None);
+                string pass = f == CompressFormat.Zip ? "Pass word!9" : "비밀 pass!";
+                var r = Engine.Compress(inputs, new CompressOptions { Format = f, Password = pass, EncryptNames = true, OutputPath = arc }, NoProgress, CancellationToken.None);
                 Check(f + " encrypted compress", r.Ok, r.Error);
                 var l = SevenZip.List(arc, null);
                 Check(f + " detects password", l.NeedsPassword, "type=" + l.Type + " err=" + l.Error);
                 if (f == CompressFormat.SevenZip) Check("7z header encryption", l.HeadersEncrypted);
 
                 var asked = new List<bool>();
-                var answers = new Queue<string>(new[] { "wrong", "비밀 pass!" });
+                var answers = new Queue<string>(new[] { "wrong", pass });
                 var job = new ExtractJob(arc, ExtractMode.Smart);
                 var ctx = new JobContext { Token = CancellationToken.None, Progress = NoProgress, AskPassword = (a, retry) => { asked.Add(retry); return answers.Count > 0 ? answers.Dequeue() : null; } };
                 r = job.Execute(ctx);
@@ -189,6 +191,13 @@ namespace SparkZip
                 r = job2.Execute(ctx2);
                 Check(f + " cancel at password", r.Cancelled && !Directory.GetDirectories(outDir, ".sparkzip-*").Any());
             }
+        }
+
+        static void ZipKoreanPassword(string dir, List<string> inputs)
+        {
+            string arc = Path.Combine(dir, "pw", "korean.zip");
+            var r = Engine.Compress(inputs, new CompressOptions { Format = CompressFormat.Zip, Password = "비밀", OutputPath = arc }, NoProgress, CancellationToken.None);
+            Check("zip rejects non-ASCII password with message", !r.Ok && r.Error == CompressOptions.ZipPasswordRule && !File.Exists(arc), r.Error);
         }
 
         static void Split(string dir, string src)

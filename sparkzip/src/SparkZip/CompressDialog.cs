@@ -189,6 +189,7 @@ namespace SparkZip
             {
                 if (!_showPw.Checked && _pw.Text != _pw2.Text) { Ui.Error(this, "암호와 암호 확인이 다릅니다."); return; }
                 pw = _pw.Text;
+                if (!CompressOptions.PasswordOk(Fmt, pw)) { Ui.Error(this, CompressOptions.ZipPasswordRule); return; }
             }
             string split = _split.Enabled && _split.SelectedIndex != 0 ? ParseSplit(_split.Text) : null;
             if (split == "") { Ui.Error(this, "분할 크기를 알 수 없습니다. 예: 100MB, 2GB"); return; }

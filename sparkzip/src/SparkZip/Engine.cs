@@ -33,6 +33,16 @@ namespace SparkZip
         }
 
         public static bool SupportsPassword(CompressFormat f) { return f == CompressFormat.Zip || f == CompressFormat.SevenZip; }
+
+        /// <summary>The 7-Zip ZIP encoder only accepts ASCII passwords (7Z accepts any).</summary>
+        public static bool PasswordOk(CompressFormat f, string pw)
+        {
+            if (string.IsNullOrEmpty(pw) || f != CompressFormat.Zip) return true;
+            foreach (char c in pw) if (c < 0x20 || c > 0x7E) return false;
+            return true;
+        }
+
+        public const string ZipPasswordRule = "ZIP 암호에는 영문, 숫자, 기호만 쓸 수 있습니다.\n한글 암호를 쓰려면 7Z 형식을 고르세요.";
     }
 
     public static class ArchiveNames
@@ -250,6 +260,8 @@ namespace SparkZip
         {
             List<string> names;
             string workDir = CommonParent(inputs, out names);
+            if (!CompressOptions.PasswordOk(o.Format, o.Password))
+                return new RunResult { ExitCode = 7, Error = CompressOptions.ZipPasswordRule };
             string outPath = Path.GetFullPath(o.OutputPath);
             Directory.CreateDirectory(Path.GetDirectoryName(outPath));
             RunResult r;
