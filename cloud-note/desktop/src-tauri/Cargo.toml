@@ -1,0 +1,23 @@
+[package]
+name = "cloud-note"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", features = ["native-certs"] }
+base64 = "0.22"
+ssh2 = { version = "0.9", features = ["vendored-openssl", "openssl-on-win32"] }
+
+# 실행 파일을 작게 만든다.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
