@@ -56,6 +56,7 @@ namespace SparkZip
 
             _tick = new System.Windows.Forms.Timer { Interval = 100 };
             _tick.Tick += (s, e) => Refresh_();
+            Refresh_();
             FormClosing += (s, e) =>
             {
                 if (!_finished)

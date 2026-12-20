@@ -29,7 +29,7 @@ namespace SparkZip
             var note = new Label
             {
                 Text = ShellIntegration.IsWindows11
-                    ? "Windows 11 기본 메뉴에서는 '더 많은 옵션 표시(Shift+F10)' 안에 나타납니다.\n위 항목을 켜면 탐색기가 다시 시작됩니다."
+                    ? "켜지 않으면 '더 많은 옵션 표시'(Shift+F10) 안에 나타납니다.\n바꾸면 탐색기가 한 번 다시 시작됩니다."
                     : "메뉴는 현재 사용자에게만 등록되며 관리자 권한이 필요 없습니다.",
                 ForeColor = Ui.Muted, Location = new Point(32, 76), Size = new Size(400, 34)
             };
