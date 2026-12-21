@@ -78,7 +78,7 @@ export class ZoomPad {
     this.pid = null;
     let s = this.cur; this.cur = null;
     if (s) {
-      if (s.t !== 'hl' && (this.ink.snap || e.timeStamp - this.movedAt > 450)) s = snapShape(s) || s;
+      if (s.t !== 'hl' && (this.ink.snap || e.timeStamp - this.movedAt > 350)) s = snapShape(s) || s;
       this.ink.commit(s);
     }
     this.draw();

@@ -116,6 +116,8 @@ sudo 없이 동작합니다. Windows용은 Rust `x86_64-pc-windows-gnullvm` 대�
 - **PC 와 그 밖**: 내 Spark 서버의 중계(`server/relay.py`)가 그 컴퓨터에 로그인된 Claude CLI 를 불러 처리한다. API 키는 앱에 없다.
 - **AI 앱으로 보내기**: 휴대폰은 공유 창으로 Claude·Gemini·ChatGPT 앱에 글을 넘기고, PC 는 글을 복사해 둔다.
 
+손글씨 도구의 **글자로 변환**(도형 보정 옆)은 펜으로 쓴 글씨를 읽어 글자로 넣는다. 기기의 손글씨 인식(Android ML Kit, Windows 필기 인식)을 먼저 쓰고, 없거나 실패하면 필기를 그림으로 만들어 Spark 의 Claude 가 읽는다.
+
 ### 중계 서버 (Spark)
 
 ```

@@ -154,47 +154,78 @@ function inPoly(x, y, q) {
 }
 const clone = s => ({ ...s, p: s.p.slice() });
 
-// 대충 그린 직선·원·사각형을 반듯한 도형으로 바꾼다. 도형으로 보기 어려우면 null.
+// 꺾이는 점만 남긴다 (Ramer–Douglas–Peucker).
+function rdp(pts, eps) {
+  if (pts.length < 3) return pts;
+  const a = pts[0], b = pts[pts.length - 1];
+  let m = 0, idx = 0;
+  for (let i = 1; i < pts.length - 1; i++) { const d = segDist(pts[i][0], pts[i][1], a[0], a[1], b[0], b[1]); if (d > m) { m = d; idx = i; } }
+  if (m <= eps) return [a, b];
+  return [...rdp(pts.slice(0, idx + 1), eps).slice(0, -1), ...rdp(pts.slice(idx), eps)];
+}
+// 닫힌 획의 꼭짓점. 시작점이 변 한가운데였으면 꼭짓점에서 뺀다.
+function corners(pts, eps) {
+  let c = rdp([...pts, pts[0]], eps).slice(0, -1);
+  for (let again = true; again && c.length > 3;) {
+    again = false;
+    for (let i = 0; i < c.length; i++) {
+      const a = c[(i + c.length - 1) % c.length], b = c[(i + 1) % c.length];
+      if (segDist(c[i][0], c[i][1], a[0], a[1], b[0], b[1]) < eps * 1.2 || Math.hypot(c[i][0] - a[0], c[i][1] - a[1]) < eps * 1.5) { c.splice(i, 1); again = true; break; }
+    }
+  }
+  return c;
+}
+// 대충 그린 직선·원·타원·사각형·세모·마름모를 반듯한 도형으로 바꾼다. 도형으로 보기 어려우면 null.
 export function snapShape(s) {
   const p = s.p, n = p.length / 3;
-  if (n < 6) return null;
-  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-  for (let i = 0; i < n; i++) { x0 = Math.min(x0, p[i * 3]); x1 = Math.max(x1, p[i * 3]); y0 = Math.min(y0, p[i * 3 + 1]); y1 = Math.max(y1, p[i * 3 + 1]); }
+  if (n < 5) return null;
+  const pts = [];
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, len = 0;
+  for (let i = 0; i < n; i++) {
+    const x = p[i * 3], y = p[i * 3 + 1]; pts.push([x, y]);
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    if (i) len += Math.hypot(x - pts[i - 1][0], y - pts[i - 1][1]);
+  }
   const w = x1 - x0, h = y1 - y0, diag = Math.hypot(w, h);
-  if (diag < 24) return null;
-  const mk = pts => ({ ...s, p: pts.flatMap(([x, y]) => [r1(x), r1(y), 0.5]) });
-  let ax = p[0], ay = p[1], bx = p[n * 3 - 3], by = p[n * 3 - 2];
+  if (diag < 20) return null;
+  const mk = q => ({ ...s, p: q.flatMap(([x, y]) => [r1(x), r1(y), 0.5]) });
+  // 꼭짓점을 두 번 넣어 모서리가 둥글려지지 않게 하고, 변 가운데에도 점을 둔다.
+  const poly = c => { const q = []; for (let i = 0; i <= c.length; i++) { const a = c[i % c.length], b = c[(i + 1) % c.length]; q.push(a, a); if (i < c.length) q.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); } return mk(q); };
+  let [ax, ay] = pts[0], [bx, by] = pts[n - 1];
   const gap = Math.hypot(bx - ax, by - ay);
-  if (gap > diag * 0.85) {
+  // 직선: 거의 곧게 한 방향으로 간 획. 손떨림만큼은 봐준다.
+  if (gap > len * 0.85) {
     let dev = 0;
-    for (let i = 0; i < n; i++) dev = Math.max(dev, segDist(p[i * 3], p[i * 3 + 1], ax, ay, bx, by));
-    if (dev > gap * 0.06 + 2) return null;
+    for (const [x, y] of pts) dev = Math.max(dev, segDist(x, y, ax, ay, bx, by));
+    if (dev > gap * 0.11 + 3) return null;
     // 거의 수평·수직이면 딱 맞춘다.
-    if (Math.abs(by - ay) < gap * 0.07) ay = by = (ay + by) / 2; else if (Math.abs(bx - ax) < gap * 0.07) ax = bx = (ax + bx) / 2;
+    if (Math.abs(by - ay) < gap * 0.12) ay = by = (ay + by) / 2; else if (Math.abs(bx - ax) < gap * 0.12) ax = bx = (ax + bx) / 2;
     return mk([[ax, ay], [(ax + bx) / 2, (ay + by) / 2], [bx, by]]);
   }
-  if (gap > diag * 0.25 || w < 12 || h < 12) return null;
+  // 닫힌 도형: 끝이 시작 근처로 돌아왔거나(조금 덜 닫았거나 지나쳐도 된다) 끝이 획의 앞부분에 닿았을 때.
+  let near = gap;
+  for (let i = 0; i < n * 0.3; i++) near = Math.min(near, Math.hypot(bx - pts[i][0], by - pts[i][1]));
+  if (near > diag * 0.38 || w < 10 || h < 10 || len < diag * 1.8) return null;
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
   let eE = 0, eR = 0;
-  for (let i = 0; i < n; i++) {
-    const x = p[i * 3], y = p[i * 3 + 1];
+  for (const [x, y] of pts) {
     eE += Math.abs(Math.hypot((x - cx) / (w / 2), (y - cy) / (h / 2)) - 1);
     eR += Math.min(Math.abs(x - x0), Math.abs(x - x1), Math.abs(y - y0), Math.abs(y - y1)) / Math.min(w, h);
   }
   eE /= n; eR /= n;
-  if (eR < 0.045) {
-    // 모서리 점을 두 번 넣어 모서리가 둥글려지지 않게 한다.
-    const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], pts = [];
-    c.forEach(([x, y], i) => { pts.push([x, y], [x, y]); if (i < 4) pts.push([(x + c[i + 1][0]) / 2, (y + c[i + 1][1]) / 2]); });
-    return mk(pts);
-  }
-  if (eE < 0.14) {
+  const c = corners(pts, diag * 0.08);
+  // 꼭짓점을 이은 도형과 실제 획이 얼마나 떨어졌는지 (평균, 크기에 대한 비율)
+  const fit = () => { let e = 0; for (const [x, y] of pts) { let d = 1e9; for (let i = 0; i < c.length; i++) { const a = c[i], b = c[(i + 1) % c.length]; d = Math.min(d, segDist(x, y, a[0], a[1], b[0], b[1])); } e += d; } return e / n / diag; };
+  if (eR < 0.05 || (c.length === 4 && eR < 0.1)) return poly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+  if (c.length === 3 && fit() < 0.045) return poly(c);
+  if (eE < (c.length === 4 ? 0.1 : 0.2)) {
     let rx = w / 2, ry = h / 2;
-    if (Math.abs(rx - ry) < Math.max(rx, ry) * 0.15) rx = ry = (rx + ry) / 2;   // 거의 둥글면 정원으로
-    const pts = [];
-    for (let i = 0; i <= 48; i++) pts.push([cx + rx * Math.cos(i / 48 * Math.PI * 2), cy + ry * Math.sin(i / 48 * Math.PI * 2)]);
-    return mk(pts);
+    if (Math.abs(rx - ry) < Math.max(rx, ry) * 0.2) rx = ry = (rx + ry) / 2;   // 거의 둥글면 정원으로
+    const q = [];
+    for (let i = 0; i <= 48; i++) q.push([cx + rx * Math.cos(i / 48 * Math.PI * 2), cy + ry * Math.sin(i / 48 * Math.PI * 2)]);
+    return mk(q);
   }
+  if (c.length === 4 && fit() < 0.045) return poly(c);   // 마름모·기울어진 사각형은 그린 모양대로 곧게
   return null;
 }
 // 점 사이가 먼 획(도형 등)에 점을 채워 넣어, 부분 지우개가 고르게 지울 수 있게 한다.
@@ -511,7 +542,9 @@ export class Ink {
       const [x, y] = this.pos(ev), n = p.length;
       const d = Math.hypot(x - p[n - 3], y - p[n - 2]);
       if (d < 0.6) continue;
-      p.push(r1(x), r1(y), this.pressure(ev, d)); this.movedAt = e.timeStamp;
+      p.push(r1(x), r1(y), this.pressure(ev, d));
+      // 펜 끝이 조금 떨려도 멈춘 것으로 본다. 꽤 움직였을 때만 멈춤 시간을 새로 잰다.
+      if (!this.holdAt || Math.hypot(x - this.holdAt[0], y - this.holdAt[1]) > 5) { this.holdAt = [x, y]; this.movedAt = e.timeStamp; }
     }
     boxes.delete(this.cur);   // 획이 자랐으니 범위를 다시 계산하게 한다
     this.drawLive();
@@ -540,7 +573,8 @@ export class Ink {
     let s = this.cur; this.cur = null;
     if (s && !cancelled) {
       // 도형 보정: 켜 두었거나, 다 그리고 잠깐 멈췄다 떼면 반듯한 도형으로 바꾼다.
-      if (s.t !== 'hl' && (this.snap || e.timeStamp - (this.movedAt ?? e.timeStamp) > 450)) s = snapShape(s) || s;
+      if (s.t !== 'hl' && (this.snap || e.timeStamp - (this.movedAt ?? e.timeStamp) > 350)) s = snapShape(s) || s;
+      this.holdAt = null;
       this.commit(s);
     }
     this.drawLive();

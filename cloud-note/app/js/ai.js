@@ -53,3 +53,15 @@ export async function runAi(taskId, text) {
 
 // 할 일 결과를 줄 목록으로. "없음"이면 빈 목록.
 export const todoLines = t => t.split('\n').map(l => l.replace(/^\s*(?:[-*•☐□]|\d+[.)]|\[[ x]?\])\s*/i, '').trim()).filter(l => l && l !== '없음');
+
+// 손글씨 그림을 Spark의 Claude가 읽는다. 기기에 손글씨 인식이 없거나 실패했을 때 쓴다. dataUrl: data:image/jpeg;base64,…
+export async function readHandImage(dataUrl) {
+  const c = conf();
+  if (!c.token) throw new Error('설정의 AI에 Spark 접속 암호를 넣어 주세요.');
+  const [head, image] = dataUrl.split(','), mime = head.slice(5).split(';')[0];
+  const system = '그림은 사용자가 손으로 쓴 노트다. 적힌 글씨를 줄바꿈을 살려 그대로 옮겨 적어라. 그림이나 도형은 무시하고, 읽을 글씨가 없으면 아무것도 쓰지 마라.' + RULE;
+  let r;
+  try { r = await sparkReq(c, '/v1/ask', { method: 'POST', body: JSON.stringify({ system, prompt: '이 손글씨를 읽어 줘.', image, mime }) }); }
+  catch (e) { throw new Error(e.status ? e.message : 'Spark에 연결하지 못했습니다: ' + e.message); }
+  return (r?.text || '').trim();
+}

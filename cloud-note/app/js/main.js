@@ -8,7 +8,8 @@ import { ZoomPad } from './zoom.js';
 import { picking, pickFile, addImage, addAttachment, importPdf, hydrate, saveAttachment, exportImage, printNote } from './files.js';
 import { getFile } from './store.js';
 import { handAvailable, handReady, recognize, inkSig } from './hand.js';
-import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines } from './ai.js';
+import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines, readHandImage } from './ai.js';
+import { renderNote } from './files.js';
 import { shareText } from './bridge.js';
 
 const $ = s => document.querySelector(s);
@@ -906,10 +907,27 @@ function aiSource() {
   const body = [titleEl.value.trim(), text.innerText.trim(), cur.inkText].filter(Boolean).join('\n');
   return { text: body, range: null };
 }
+// 손글씨를 글자로: 고른 필기가 있으면 그것만, 없으면 보이는 필기 전체. 기기의 인식기를 먼저 쓰고, 없거나 실패하면 Spark의 Claude가 그림을 읽는다.
+const HAND_TASK = { id: 'hand', label: '손글씨를 글자로', hint: '펜으로 쓴 글씨를 읽어 글자로 넣습니다 (필기를 골라 두면 그것만)' };
+const aiHandStrokes = () => (ink.sel?.length ? ink.sel : ink.strokes.filter(s => !ink.hiddenLayers?.has?.(s.l || 0))).filter(s => s.t !== 'hl');
+async function aiReadHand() {
+  const strokes = aiHandStrokes().slice();
+  if (handAvailable()) {
+    try { const t = await recognize(strokes, handLang()); if (t) return { text: t, by: 'device' }; } catch { /* Spark로 넘어간다 */ }
+  }
+  let y0 = Infinity, y1 = 0;
+  for (const s of strokes) for (let k = 1; k < s.p.length; k += 3) { y0 = Math.min(y0, s.p[k]); y1 = Math.max(y1, s.p[k]); }
+  const top = Math.max(0, y0 - 30), height = Math.min(y1 - top + 30, 6000);
+  const moved = strokes.map(s => ({ ...s, p: s.p.map((v, k) => k % 3 === 1 ? v - top : v) }));
+  const c = await renderNote({ textEl: document.createElement('div'), strokes: moved, bg: { c: '#ffffff' }, pages: [], height, dark: false }, Math.min(1.5, 7000 / height));
+  return { text: await readHandImage(c.toDataURL('image/jpeg', 0.85)), by: 'spark' };
+}
 function aiStage(result) {
   $('#ai-tasks').hidden = result; $('#ai-result').hidden = !result;
-  for (const id of ['ai-again', 'ai-copy', 'ai-insert']) $('#' + id).hidden = !result;
+  for (const id of ['ai-copy', 'ai-insert']) $('#' + id).hidden = !result;
   $('#ai-replace').hidden = !(result && aiSrc?.range && aiTask?.edit);
+  $('#ai-again').hidden = !result || aiTask?.id === 'hand';
+  $('#dlg-ai h2').textContent = aiTask?.id === 'hand' ? '손글씨를 글자로' : 'AI 도우미';
   $('#ai-insert').textContent = aiTask?.out === 'todos' ? '체크리스트로 넣기' : '노트에 넣기';
 }
 $('#btn-ai').addEventListener('click', () => {
@@ -918,12 +936,23 @@ $('#btn-ai').addEventListener('click', () => {
   $('#ai-src').textContent = !aiSrc.text ? '노트에 글이 없습니다. 글을 쓰거나 손글씨를 글자로 읽은 뒤에 써 주세요.'
     : aiSrc.range ? `고른 글 ${aiSrc.text.length}자를 처리합니다.` : `노트 전체 ${aiSrc.text.length}자를 처리합니다. 일부만 하려면 글을 먼저 골라 주세요.`;
   const box = $('#ai-tasks'); box.replaceChildren();
+  const hasInk = aiHandStrokes().length > 0;
+  if (!aiSrc.text && hasInk) $('#ai-src').textContent = '손글씨만 있는 노트입니다. 먼저 손글씨 도구의 「글자로 변환」으로 읽어 넣으면 요약 같은 다른 작업도 쓸 수 있습니다.';
   for (const t of [...TASKS, { id: 'share', label: 'AI 앱으로 보내기', hint: platform === 'mobile' ? 'Claude, Gemini, ChatGPT 앱 등으로 글을 넘깁니다' : '글을 복사해 두니 쓰는 AI에 붙여 넣으세요' }]) {
     const b = document.createElement('button'); b.type = 'button'; b.dataset.task = t.id; b.disabled = !aiSrc.text;
     const s = document.createElement('small'); s.textContent = t.hint;
     b.append(t.label, s); box.append(b);
   }
   aiDlg.classList.remove('busy'); aiStage(false); aiDlg.showModal();
+});
+// 손글씨 도구의 「글자로 변환」: 읽은 글자를 같은 창에서 고친 뒤 노트에 넣는다.
+$('#btn-hand-draw').addEventListener('click', () => {
+  if (!cur) return;
+  if (!aiHandStrokes().length) { toast('글자로 바꿀 손글씨가 없습니다.'); return; }
+  aiSrc = { text: '', range: null }; aiTask = null;
+  $('#ai-tasks').replaceChildren(); $('#ai-src').textContent = '';
+  aiDlg.classList.remove('busy'); aiStage(false); aiDlg.showModal();
+  aiRun(HAND_TASK);
 });
 $('#ai-tasks').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b || aiDlg.classList.contains('busy')) return;
@@ -932,18 +961,22 @@ $('#ai-tasks').addEventListener('click', async e => {
     catch (err) { toast(err.message, 6000); }
     return;
   }
-  aiTask = TASKS.find(t => t.id === b.dataset.task);
+  aiRun(TASKS.find(t => t.id === b.dataset.task));
+});
+async function aiRun(task) {
+  aiTask = task;
   const src = aiSrc, hint = $('#ai-src'), was = hint.textContent;
   aiDlg.classList.add('busy'); hint.textContent = `「${aiTask.label}」 처리 중… 길면 1분쯤 걸릴 수 있습니다.`;
   try {
-    const r = await runAi(aiTask.id, src.text);
+    const r = aiTask.id === 'hand' ? await aiReadHand() : await runAi(aiTask.id, src.text);
     if (!aiDlg.open || aiSrc !== src) return;
+    if (!r.text) throw new Error('읽은 글자가 없습니다.');
     $('#ai-out').value = aiTask.out === 'todos' ? (todoLines(r.text).join('\n') || '할 일을 찾지 못했습니다.') : r.text;
-    $('#ai-by').textContent = r.by === 'phone' ? '폰 AI가 기기 안에서 처리했습니다. 고쳐서 넣을 수 있습니다.' : 'Spark의 Claude가 처리했습니다. 고쳐서 넣을 수 있습니다.';
+    $('#ai-by').textContent = (r.by === 'device' ? '기기 안에서 읽었습니다.' : r.by === 'phone' ? '폰 AI가 기기 안에서 처리했습니다.' : 'Spark의 Claude가 처리했습니다.') + ' 고쳐서 넣을 수 있습니다.';
     hint.textContent = was; aiStage(true);
   } catch (err) { if (aiDlg.open) hint.textContent = '실패: ' + err.message; }
   finally { aiDlg.classList.remove('busy'); }
-});
+}
 $('#ai-again').addEventListener('click', () => aiStage(false));
 $('#ai-copy').addEventListener('click', async () => { await navigator.clipboard?.writeText($('#ai-out').value).catch(() => {}); toast('복사했습니다.'); });
 $('#ai-insert').addEventListener('click', () => {
@@ -955,8 +988,7 @@ $('#ai-insert').addEventListener('click', () => {
     for (const l of lines) ul.append(Object.assign(document.createElement('li'), { textContent: l }));
     text.append(ul);
   } else {
-    const head = document.createElement('div'); head.append(Object.assign(document.createElement('b'), { textContent: aiTask.label }));
-    text.append(head);
+    if (aiTask.id !== 'hand') { const head = document.createElement('div'); head.append(Object.assign(document.createElement('b'), { textContent: aiTask.label })); text.append(head); }
     for (const l of lines) text.append(Object.assign(document.createElement('div'), { textContent: l }));
   }
   markDirty(); layout(); aiDlg.close(); scroll.scrollTop = scroll.scrollHeight;
