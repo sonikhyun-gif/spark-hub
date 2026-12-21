@@ -49,7 +49,8 @@ public class CloudBridgePlugin extends Plugin {
             HttpURLConnection c = null;
             try {
                 URL url = new URL(call.getString("url", ""));
-                if (!"https".equals(url.getProtocol()) || !ALLOWED_HOSTS.contains(url.getHost())) {
+                // AI 중계 서버는 내 도메인의 서브도메인에 둔다(예: api.sonic.pe.kr).
+                if (!"https".equals(url.getProtocol()) || !(ALLOWED_HOSTS.contains(url.getHost()) || url.getHost().endsWith(".sonic.pe.kr"))) {
                     call.reject("허용하지 않은 주소입니다.");
                     return;
                 }

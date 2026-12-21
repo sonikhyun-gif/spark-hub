@@ -107,3 +107,20 @@ sudo 없이 동작합니다. Windows용은 Rust `x86_64-pc-windows-gnullvm` 대�
 - 클라우드 비밀번호와 토큰은 각 기기의 앱 저장소에 평문으로 저장됩니다. 기기 잠금을 쓰는 것을 권합니다.
 - Android 앱은 저장소에 들어 있는 개발용 키(`mobile/android/app/debug.keystore`)로 서명합니다. 덮어 설치가 되게 하려는 것이며, 스토어에 올릴 때는 별도 키가 필요합니다.
 - iPhone·Mac용은 만들지 않았습니다. 같은 코드로 가능하지만 Apple 개발자 계정과 Mac이 필요합니다.
+
+## AI 도우미
+
+노트의 더보기 메뉴에서 **AI 도우미**를 열면 요약, 할 일 뽑기(체크리스트), 맞춤법·문장 다듬기, 공손하게, 간결하게, 번역을 쓸 수 있다. 글자 영역에서 글을 골라 두면 그 글만, 아니면 노트 전체(읽어 둔 손글씨 포함)를 처리한다. 결과는 고친 뒤 노트에 넣거나 고른 글과 바꾼다.
+
+- **휴대폰**: 1,500자 이하의 글은 기기 안의 AI(Gemini Nano, ML Kit GenAI Prompt API)가 먼저 처리한다. 무료이고 글이 기기 밖으로 나가지 않는다. Galaxy S24 이후 같은 지원 기기에서만 되며, 안 되거나 글이 길면 Spark 로 넘어간다.
+- **PC 와 그 밖**: 내 Spark 서버의 중계(`server/relay.py`)가 그 컴퓨터에 로그인된 Claude CLI 를 불러 처리한다. API 키는 앱에 없다.
+- **AI 앱으로 보내기**: 휴대폰은 공유 창으로 Claude·Gemini·ChatGPT 앱에 글을 넘기고, PC 는 글을 복사해 둔다.
+
+### 중계 서버 (Spark)
+
+```
+NOTE_AI_PORT=8460 python3 server/relay.py     # 127.0.0.1 에만 붙는다
+cat server/data/state/token                    # 앱 설정의 "접속 암호"에 넣을 값
+```
+
+밖에서는 Cloudflare 터널의 서브도메인(기본 `https://api.sonic.pe.kr` → `http://localhost:8460`)으로 들어온다. 앱은 요청마다 접속 암호를 보내야 하고, 서버는 암호가 틀리면 401, 1분에 30번을 넘으면 429 로 막는다. Claude 는 도구 없이(파일·명령·웹 접근 불가) 빈 폴더에서 글만 쓴다. 서비스로 띄우는 예시는 `server/cloud-note-ai.service`.

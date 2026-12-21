@@ -46,6 +46,7 @@
         <button id="btn-attach">파일 첨부</button>
         <button id="btn-pdf">PDF 불러와 필기</button>
         <hr>
+        <button id="btn-ai">AI 도우미</button>
         <button id="btn-hand-all" hidden>손글씨를 글자로 읽기</button>
         <button id="btn-export-img">그림으로 저장</button>
         <button id="btn-print">인쇄 · PDF로 저장</button>
@@ -213,6 +214,14 @@
       <div class="row"><button type="button" id="btn-notion-test">연결 테스트</button><span id="notion-state"></span></div>
     </fieldset>
     <fieldset>
+      <legend>AI 도우미</legend>
+      <p class="hint" id="ai-hint"></p>
+      <label class="check" id="ai-phone-wrap" hidden><input name="aiPhoneFirst" type="checkbox"> 짧은 글은 폰 AI로 먼저 처리 (무료, 글이 기기 밖으로 나가지 않음)</label>
+      <label>Spark AI 주소 <input name="aiUrl" autocomplete="off" placeholder="https://api.sonic.pe.kr"></label>
+      <label>접속 암호 <input name="aiToken" type="password" autocomplete="off"></label>
+      <div class="row"><button type="button" id="btn-ai-test">연결 테스트</button><span id="ai-state"></span></div>
+    </fieldset>
+    <fieldset>
       <legend>화면과 잠금</legend>
       <label>화면 테마
         <select name="theme"><option value="">기기 설정 따르기</option><option value="light">밝게</option><option value="dark">어둡게</option></select>
@@ -256,6 +265,25 @@
     <p class="hint">이 기기에서 고치기 전 상태를 노트마다 20개까지 남깁니다. 되돌려도 지금 상태는 기록에 남습니다.</p>
     <div id="version-list" class="pick-list"></div>
     <div class="actions"><button value="cancel">닫기</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-ai">
+  <form method="dialog">
+    <h2>AI 도우미</h2>
+    <p class="hint" id="ai-src"></p>
+    <div id="ai-tasks" class="pick-list"></div>
+    <div id="ai-result" hidden>
+      <p class="hint" id="ai-by"></p>
+      <textarea id="ai-out" rows="10" aria-label="AI 결과"></textarea>
+    </div>
+    <div class="actions">
+      <button value="cancel">닫기</button>
+      <button type="button" id="ai-again" hidden>다른 작업</button>
+      <button type="button" id="ai-copy" hidden>복사</button>
+      <button type="button" id="ai-replace" hidden>고른 글 바꾸기</button>
+      <button type="button" id="ai-insert" class="primary" hidden>노트에 넣기</button>
+    </div>
   </form>
 </dialog>
 

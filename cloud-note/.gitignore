@@ -3,3 +3,4 @@ desktop/src-tauri/target/
 desktop/src-tauri/gen/
 .buildenv/
 dist/
+server/data/

@@ -200,3 +200,8 @@ button.danger{color:var(--danger)}
 #locked{margin:auto;display:flex;flex-direction:column;align-items:center;gap:12px;color:var(--mute)}
 details#drive-manual{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
 details#drive-manual summary{cursor:pointer;font-size:13px;color:var(--mute);margin-bottom:6px}
+
+/* AI 도우미 */
+#ai-out{width:100%;min-height:180px;resize:vertical;line-height:1.5}
+#ai-tasks button:disabled{opacity:.5}
+#dlg-ai.busy #ai-tasks{pointer-events:none;opacity:.6}

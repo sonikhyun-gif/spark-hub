@@ -8,6 +8,8 @@ import { ZoomPad } from './zoom.js';
 import { picking, pickFile, addImage, addAttachment, importPdf, hydrate, saveAttachment, exportImage, printNote } from './files.js';
 import { getFile } from './store.js';
 import { handAvailable, handReady, recognize, inkSig } from './hand.js';
+import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines } from './ai.js';
+import { shareText } from './bridge.js';
 
 const $ = s => document.querySelector(s);
 const app = $('#app'), list = $('#list'), titleEl = $('#title'), text = $('#text'), scroll = $('#scroll'), wrap = $('#wrap'), paper = $('#paper');
@@ -892,6 +894,82 @@ $('#btn-notion').addEventListener('click', async () => {
   b.disabled = false;
 });
 
+// ---------- AI 도우미 ----------
+// 글자 영역에서 고른 글이 있으면 그 글을, 없으면 노트 전체(읽어 둔 손글씨 포함)를 넘긴다.
+const aiDlg = $('#dlg-ai');
+let aiSrc = null, aiTask = null;
+const esc = t => t.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+function aiSource() {
+  const r = savedRange && text.contains(savedRange.startContainer) && !savedRange.collapsed ? savedRange : null;
+  const picked = r ? r.toString().trim() : '';
+  if (picked) return { text: picked, range: r.cloneRange() };
+  const body = [titleEl.value.trim(), text.innerText.trim(), cur.inkText].filter(Boolean).join('\n');
+  return { text: body, range: null };
+}
+function aiStage(result) {
+  $('#ai-tasks').hidden = result; $('#ai-result').hidden = !result;
+  for (const id of ['ai-again', 'ai-copy', 'ai-insert']) $('#' + id).hidden = !result;
+  $('#ai-replace').hidden = !(result && aiSrc?.range && aiTask?.edit);
+  $('#ai-insert').textContent = aiTask?.out === 'todos' ? '체크리스트로 넣기' : '노트에 넣기';
+}
+$('#btn-ai').addEventListener('click', () => {
+  if (!cur) return;
+  aiSrc = aiSource(); aiTask = null;
+  $('#ai-src').textContent = !aiSrc.text ? '노트에 글이 없습니다. 글을 쓰거나 손글씨를 글자로 읽은 뒤에 써 주세요.'
+    : aiSrc.range ? `고른 글 ${aiSrc.text.length}자를 처리합니다.` : `노트 전체 ${aiSrc.text.length}자를 처리합니다. 일부만 하려면 글을 먼저 골라 주세요.`;
+  const box = $('#ai-tasks'); box.replaceChildren();
+  for (const t of [...TASKS, { id: 'share', label: 'AI 앱으로 보내기', hint: platform === 'mobile' ? 'Claude, Gemini, ChatGPT 앱 등으로 글을 넘깁니다' : '글을 복사해 두니 쓰는 AI에 붙여 넣으세요' }]) {
+    const b = document.createElement('button'); b.type = 'button'; b.dataset.task = t.id; b.disabled = !aiSrc.text;
+    const s = document.createElement('small'); s.textContent = t.hint;
+    b.append(t.label, s); box.append(b);
+  }
+  aiDlg.classList.remove('busy'); aiStage(false); aiDlg.showModal();
+});
+$('#ai-tasks').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b || aiDlg.classList.contains('busy')) return;
+  if (b.dataset.task === 'share') {
+    try { if (await shareText(titleEl.value.trim() || '노트', aiSrc.text) === 'copied') toast('글을 복사했습니다. 쓰는 AI에 붙여 넣으세요.', 4000); aiDlg.close(); }
+    catch (err) { toast(err.message, 6000); }
+    return;
+  }
+  aiTask = TASKS.find(t => t.id === b.dataset.task);
+  const src = aiSrc, hint = $('#ai-src'), was = hint.textContent;
+  aiDlg.classList.add('busy'); hint.textContent = `「${aiTask.label}」 처리 중… 길면 1분쯤 걸릴 수 있습니다.`;
+  try {
+    const r = await runAi(aiTask.id, src.text);
+    if (!aiDlg.open || aiSrc !== src) return;
+    $('#ai-out').value = aiTask.out === 'todos' ? (todoLines(r.text).join('\n') || '할 일을 찾지 못했습니다.') : r.text;
+    $('#ai-by').textContent = r.by === 'phone' ? '폰 AI가 기기 안에서 처리했습니다. 고쳐서 넣을 수 있습니다.' : 'Spark의 Claude가 처리했습니다. 고쳐서 넣을 수 있습니다.';
+    hint.textContent = was; aiStage(true);
+  } catch (err) { if (aiDlg.open) hint.textContent = '실패: ' + err.message; }
+  finally { aiDlg.classList.remove('busy'); }
+});
+$('#ai-again').addEventListener('click', () => aiStage(false));
+$('#ai-copy').addEventListener('click', async () => { await navigator.clipboard?.writeText($('#ai-out').value).catch(() => {}); toast('복사했습니다.'); });
+$('#ai-insert').addEventListener('click', () => {
+  const out = $('#ai-out').value.trim(); if (!out || !cur) return;
+  const lines = out.split('\n').map(l => l.trim()).filter(Boolean);
+  if (mode !== 'text') setMode('text');
+  if (aiTask?.out === 'todos') {
+    const ul = document.createElement('ul'); ul.className = 'check';
+    for (const l of lines) ul.append(Object.assign(document.createElement('li'), { textContent: l }));
+    text.append(ul);
+  } else {
+    const head = document.createElement('div'); head.append(Object.assign(document.createElement('b'), { textContent: aiTask.label }));
+    text.append(head);
+    for (const l of lines) text.append(Object.assign(document.createElement('div'), { textContent: l }));
+  }
+  markDirty(); layout(); aiDlg.close(); scroll.scrollTop = scroll.scrollHeight;
+  toast('노트 끝에 넣었습니다.');
+});
+$('#ai-replace').addEventListener('click', () => {
+  const out = $('#ai-out').value.trim(); if (!out || !aiSrc?.range || !text.contains(aiSrc.range.startContainer)) return;
+  aiDlg.close(); if (mode !== 'text') setMode('text');
+  text.focus(); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(aiSrc.range);
+  document.execCommand('insertHTML', false, esc(out).replace(/\n/g, '<br>'));
+  markDirty(); layout(); toast('고른 글을 바꿨습니다. 실행 취소로 되돌릴 수 있습니다.', 4000);
+});
+
 // ---------- 동기화 상태 ----------
 const statusEl = $('#sync-status');
 onSync(async ev => {
@@ -930,6 +1008,7 @@ function openSettings() {
   F.driveClientId.value = d.clientId || ''; F.driveClientSecret.value = d.clientSecret || '';
   F.sftpHost.value = f.host || ''; F.sftpPort.value = f.port || 22; F.sftpUser.value = f.user || ''; F.sftpPassword.value = f.password || ''; F.sftpKey.value = f.key || ''; F.sftpDir.value = f.dir || 'cloudnote';
   F.notionToken.value = n.token || ''; F.notionParent.value = n.parent || ''; F.notionAuto.checked = !!n.auto;
+  const a = s.ai || {}; F.aiUrl.value = a.url || ''; F.aiToken.value = a.token || ''; F.aiPhoneFirst.checked = a.phoneFirst !== false; aiSettingsState();
   driveState();
   $('#sftp-state').textContent = platform === 'web' ? 'SFTP는 설치한 앱에서만 쓸 수 있습니다.' : '';
   $('#notion-state').textContent = ''; $('#drive-code').hidden = true;
@@ -944,9 +1023,26 @@ function collect() {
   s.drive = { ...d, clientId: F.driveClientId.value.trim(), clientSecret: F.driveClientSecret.value.trim() };
   s.sftp = { ...f, fingerprint: old.host === f.host && +old.port === f.port ? old.fingerprint : '' };
   s.notion = { token: F.notionToken.value.trim(), parent: F.notionParent.value.trim(), auto: F.notionAuto.checked };
+  s.ai = aiForm();
   saveSettings(s);
   return s;
 }
+const aiForm = () => ({ url: F.aiUrl.value.trim().replace(/\/+$/, ''), token: F.aiToken.value.trim(), phoneFirst: F.aiPhoneFirst.checked });
+async function aiSettingsState() {
+  $('#ai-state').textContent = ''; $('#ai-phone-wrap').hidden = platform !== 'mobile';
+  const hint = $('#ai-hint'), base = '요약, 할 일 뽑기, 글 다듬기, 번역을 노트의 더보기 메뉴에서 씁니다. ';
+  hint.textContent = base + (platform === 'mobile' ? '폰 AI 상태를 확인하는 중…' : '내 Spark 서버의 Claude가 처리합니다.');
+  if (platform !== 'mobile') return;
+  const st = await phoneAiStatus();
+  hint.textContent = base + ({ available: '이 휴대폰의 AI(Gemini Nano)를 쓸 수 있습니다. 긴 글은 Spark의 Claude가 처리합니다.', downloading: '폰 AI를 내려받는 중입니다. 그동안은 Spark의 Claude가 처리합니다.', downloadable: '폰 AI를 처음 쓸 때 한 번 내려받습니다. 그동안은 Spark의 Claude가 처리합니다.' }[st] || '이 휴대폰은 폰 AI를 지원하지 않아 Spark의 Claude가 처리합니다.');
+}
+$('#btn-ai-test').addEventListener('click', async () => {
+  const st = $('#ai-state'), a = aiForm();
+  if (!a.token) { st.textContent = '접속 암호를 먼저 넣어 주세요.'; return; }
+  st.textContent = '연결하는 중…';
+  try { const r = await sparkCheck(a); st.textContent = `연결 성공 (Claude ${r.model})`; }
+  catch (e) { st.textContent = '실패: ' + (e.status ? e.message : (a.url || AI_URL) + ' 에 연결하지 못했습니다'); }
+});
 $('#btn-settings').addEventListener('click', openSettings);
 dlg.addEventListener('close', () => {
   driveAbort?.abort();

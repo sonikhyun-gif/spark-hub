@@ -80,3 +80,18 @@ export const inkText = tauri ? {
   ready: lang => cap.nativePromise('InkText', 'ready', { lang }).then(r => r.ready),
   recognize: (lang, lines) => cap.nativePromise('InkText', 'recognize', { lang, lines }).then(r => r.texts).catch(e => { throw msg(e); }),
 } : null;
+
+// 휴대폰 안의 AI(Gemini Nano, ML Kit). 글을 기기 밖으로 보내지 않는다. 지원하는 Android 기기에서만 있다.
+const pcall = (cmd, req = {}) => cap.nativePromise('PhoneAi', cmd, req);
+export const phoneAi = cap ? {
+  status: () => pcall('status').then(r => r.status).catch(() => 'unavailable'),
+  download: () => pcall('download').catch(() => {}),
+  generate: prompt => pcall('generate', { prompt }).then(r => r.text).catch(e => { throw msg(e); }),
+} : null;
+// 글을 다른 앱(Claude, Gemini, ChatGPT 등)으로 넘긴다. 휴대폰은 공유 창을 띄우고, 그 밖은 복사해 둔다. 'shared' | 'copied'
+export async function shareText(title, text) {
+  if (cap) { try { await pcall('share', { title, text }); return 'shared'; } catch (e) { throw msg(e); } }
+  if (navigator.share) { try { await navigator.share({ title, text }); return 'shared'; } catch (e) { if (e.name === 'AbortError') return 'shared'; } }
+  await navigator.clipboard.writeText(text);
+  return 'copied';
+}

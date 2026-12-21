@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(UpdatePlugin.class);
         registerPlugin(GooglePlugin.class);
         registerPlugin(InkPlugin.class);
+        registerPlugin(PhoneAiPlugin.class);
         super.onCreate(savedInstanceState);
     }
 

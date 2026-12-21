@@ -34,7 +34,9 @@ struct HttpRes {
 #[tauri::command(async)]
 fn http(req: HttpReq) -> Result<HttpRes, String> {
     let url = tauri::Url::parse(&req.url).map_err(|e| e.to_string())?;
-    if url.scheme() != "https" || !ALLOWED_HOSTS.contains(&url.host_str().unwrap_or("")) {
+    let host = url.host_str().unwrap_or("");
+    // AI 중계 서버는 내 도메인의 서브도메인에 둔다(예: api.sonic.pe.kr).
+    if url.scheme() != "https" || !(ALLOWED_HOSTS.contains(&host) || host.ends_with(".sonic.pe.kr")) {
         return Err("허용하지 않은 주소입니다.".into());
     }
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(90)).try_proxy_from_env(true).build();
