@@ -71,6 +71,16 @@ cd mobile && npm ci && npm run apk
 cd desktop/src-tauri && SFTP_TEST=호스트:포트:사용자:비밀번호 cargo test
 ```
 
+### Spark(Linux ARM64)에서 한 번에 빌드
+
+```bash
+./build-spark.sh            # APK + Windows 설치 파일 → dist/
+./build-spark.sh android    # APK 만
+./build-spark.sh windows    # Windows 설치 파일만
+```
+
+sudo 없이 동작합니다. Windows용은 Rust `x86_64-pc-windows-gnullvm` 대상과 llvm-mingw, NSIS로 교차 빌드하며, 도구는 처음 실행할 때 `.buildenv/`(약 2GB, git 제외)에 받습니다. Android는 `~/Android/Sdk`와 ARM용 aapt2(`ARM_AAPT2`, 기본은 doc-viewer의 것)를 씁니다. 교차 빌드한 설치 파일에는 `WebView2Loader.dll`이 함께 들어갑니다.
+
 ## 알아 둘 점
 
 - 클라우드 비밀번호와 토큰은 각 기기의 앱 저장소에 평문으로 저장됩니다. 기기 잠금을 쓰는 것을 권합니다.
