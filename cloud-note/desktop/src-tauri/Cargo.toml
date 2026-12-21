@@ -1,6 +1,6 @@
 [package]
 name = "cloud-note"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 
 [build-dependencies]
@@ -12,7 +12,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "2", features = ["native-certs"] }
 base64 = "0.22"
+sha2 = "0.10"
 ssh2 = { version = "0.9", features = ["vendored-openssl", "openssl-on-win32"] }
+
+# 손글씨 인식 (Windows에 들어 있는 필기 인식기)
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "UI_Input_Inking"] }
+windows-collections = "0.3"
 
 # 실행 파일을 작게 만든다.
 [profile.release]

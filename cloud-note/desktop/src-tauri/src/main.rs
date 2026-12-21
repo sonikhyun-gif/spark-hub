@@ -230,9 +230,280 @@ fn open_url(url: String) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+// 내보낸 그림·첨부 파일을 다운로드 폴더에 저장하고 그 경로를 돌려준다.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoogleLoginReq {
+    client_id: String,
+    scope: String,
+    challenge: String,
+    state: String,
+}
+
+/// Google 로그인: 기본 브라우저에서 계정을 고르면 이 PC의 임시 주소(127.0.0.1)로 승인 코드가 돌아온다.
+/// 코드를 토큰으로 바꾸는 일은 화면 쪽이 한다. 3분 안에 끝나지 않으면 그만둔다.
+#[tauri::command(async)]
+fn google_login(req: GoogleLoginReq) -> Result<serde_json::Value, String> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let redirect = format!("http://127.0.0.1:{}", listener.local_addr().map_err(|e| e.to_string())?.port());
+    let mut url = tauri::Url::parse("https://accounts.google.com/o/oauth2/v2/auth").unwrap();
+    url.query_pairs_mut()
+        .append_pair("client_id", &req.client_id)
+        .append_pair("redirect_uri", &redirect)
+        .append_pair("response_type", "code")
+        .append_pair("scope", &req.scope)
+        .append_pair("code_challenge", &req.challenge)
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("state", &req.state)
+        .append_pair("access_type", "offline")
+        .append_pair("prompt", "consent");
+    open_url(url.into())?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let until = std::time::Instant::now() + Duration::from_secs(180);
+    loop {
+        if std::time::Instant::now() > until {
+            return Err("시간이 지나 로그인을 그만뒀습니다. 다시 시도하세요.".into());
+        }
+        let mut stream = match listener.accept() {
+            Ok((s, _)) => s,
+            Err(_) => {
+                std::thread::sleep(Duration::from_millis(150));
+                continue;
+            }
+        };
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut buf = [0u8; 8192];
+        let n = stream.read(&mut buf).unwrap_or(0);
+        let head = String::from_utf8_lossy(&buf[..n]);
+        let path = head.split_whitespace().nth(1).unwrap_or("/");
+        let q: HashMap<String, String> = tauri::Url::parse(&format!("http://127.0.0.1{path}"))
+            .map(|u| u.query_pairs().into_owned().collect())
+            .unwrap_or_default();
+        let result = if q.get("state") != Some(&req.state) {
+            None // 파비콘 요청이나 다른 프로그램의 접속은 건너뛴다.
+        } else if let Some(code) = q.get("code") {
+            Some(Ok(serde_json::json!({ "code": code, "redirectUri": redirect })))
+        } else {
+            Some(Err(match q.get("error").map(String::as_str) {
+                Some("access_denied") => "Google 로그인 화면에서 취소했습니다.".to_string(),
+                Some(e) => format!("Google 로그인 실패: {e}"),
+                None => "Google 로그인 실패".to_string(),
+            }))
+        };
+        let text = match &result {
+            Some(Ok(_)) => "연결했습니다. 이 창을 닫고 클라우드 노트로 돌아가세요.",
+            Some(Err(_)) => "연결하지 못했습니다. 클라우드 노트에서 다시 시도하세요.",
+            None => "",
+        };
+        let body = format!("<!doctype html><meta charset=utf-8><title>클라우드 노트</title><body style=\"font-family:sans-serif;padding:48px;text-align:center\"><h2>{text}</h2>");
+        let status = if result.is_some() { "200 OK" } else { "404 Not Found" };
+        let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        let _ = stream.flush();
+        if let Some(r) = result {
+            return r;
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct InkReq {
+    lang: String,
+    lines: Vec<Vec<Vec<f32>>>,
+}
+
+/// 손글씨를 글자로 읽는다. Windows에 설치된 필기 인식기를 쓴다 (언어 팩에 들어 있다).
+#[cfg(windows)]
+mod hand {
+    use windows::core::Result;
+    use windows::Foundation::Point;
+    use windows::UI::Input::Inking::{InkRecognitionTarget, InkRecognizer, InkRecognizerContainer, InkStrokeBuilder, InkStrokeContainer};
+    use windows_collections::IIterable;
+
+    // 인식기 이름은 Windows 표시 언어로 나온다. 언어를 가리키는 낱말이 들어 있는 것을 고른다.
+    fn words(lang: &str) -> &'static [&'static str] {
+        match lang {
+            "ko" => &["한국어", "korean", "韓国語", "韩语", "朝鲜语"],
+            "ja" => &["일본어", "japanese", "日本語", "日语"],
+            "zh" => &["중국어", "chinese", "中国語", "中文"],
+            _ => &["영어", "english", "英語", "英语"],
+        }
+    }
+    pub fn find(container: &InkRecognizerContainer, lang: &str) -> Result<Option<InkRecognizer>> {
+        for r in container.GetRecognizers()? {
+            let name = r.Name()?.to_string().to_lowercase();
+            if words(lang).iter().any(|w| name.contains(w)) {
+                return Ok(Some(r));
+            }
+        }
+        Ok(None)
+    }
+    pub fn ready(lang: &str) -> bool {
+        InkRecognizerContainer::new().and_then(|c| find(&c, lang)).map(|r| r.is_some()).unwrap_or(false)
+    }
+    pub fn recognize(lang: &str, lines: &[Vec<Vec<f32>>]) -> Result<Vec<String>> {
+        let container = InkRecognizerContainer::new()?;
+        match find(&container, lang)? {
+            Some(r) => container.SetDefaultRecognizer(&r)?,
+            None => return Err(windows::core::Error::new(windows::core::HRESULT(-2147467259), "NO_RECOGNIZER")),
+        }
+        let builder = InkStrokeBuilder::new()?;
+        let mut out = Vec::new();
+        for line in lines {
+            let strokes = InkStrokeContainer::new()?;
+            for s in line {
+                let pts: Vec<Point> = s.chunks_exact(2).map(|p| Point { X: p[0], Y: p[1] }).collect();
+                if pts.is_empty() {
+                    continue;
+                }
+                strokes.AddStroke(&builder.CreateStroke(&IIterable::<Point>::from(pts))?)?;
+            }
+            let results = container.RecognizeAsync(&strokes, InkRecognitionTarget::All)?.join()?;
+            let mut words = Vec::new();
+            for r in results {
+                if let Some(first) = r.GetTextCandidates()?.into_iter().next() {
+                    words.push(first.to_string());
+                }
+            }
+            out.push(words.join(if matches!(lang, "ja" | "zh") { "" } else { " " }));
+        }
+        Ok(out)
+    }
+}
+
+#[tauri::command(async)]
+fn ink_ready(lang: String) -> bool {
+    #[cfg(windows)]
+    return hand::ready(&lang);
+    #[cfg(not(windows))]
+    {
+        let _ = lang;
+        false
+    }
+}
+
+#[tauri::command(async)]
+fn ink_recognize(req: InkReq) -> Result<Vec<String>, String> {
+    #[cfg(windows)]
+    return hand::recognize(&req.lang, &req.lines).map_err(|e| {
+        if e.message().contains("NO_RECOGNIZER") {
+            "이 PC에 해당 언어의 필기 인식기가 없습니다. Windows 설정 > 시간 및 언어 > 언어에서 그 언어의 '필기' 기능을 설치하세요.".to_string()
+        } else {
+            format!("손글씨를 읽지 못했습니다: {}", e.message())
+        }
+    });
+    #[cfg(not(windows))]
+    {
+        let _ = (&req.lang, &req.lines);
+        Err("이 운영체제에서는 손글씨 인식을 쓸 수 없습니다.".into())
+    }
+}
+
+#[tauri::command(async)]
+fn save_file(app: tauri::AppHandle, name: String, b64: String) -> Result<String, String> {
+    use tauri::Manager;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|e| e.to_string())?;
+    // 폴더를 벗어나거나 Windows에서 못 쓰는 글자는 바꾼다.
+    let clean: String = name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
+    let clean = clean.trim().trim_start_matches('.').to_string();
+    let clean = if clean.is_empty() { "cloudnote".to_string() } else { clean };
+    let dir = app.path().download_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let (stem, ext) = match clean.rfind('.') {
+        Some(i) if i > 0 => (clean[..i].to_string(), clean[i..].to_string()),
+        _ => (clean.clone(), String::new()),
+    };
+    let mut path = dir.join(&clean);
+    let mut n = 1;
+    while path.exists() {
+        n += 1;
+        path = dir.join(format!("{stem} ({n}){ext}"));
+    }
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+// ---------- 업데이트 ----------
+// 포털에 최신 버전을 묻고, 새 설치 파일을 받아 SHA-256을 확인한 뒤 실행한다. 주소는 고정이다.
+const UPDATE_HOST: &str = "update.sonic.pe.kr";
+const UPDATE_APP_ID: &str = "cloudnote-pc";
+
+// 포털과 같은 규칙: 주*10000 + 부*100 + 수 (0.1.1 -> 101)
+fn version_code(v: &str) -> u64 {
+    let mut n = v.split('.').map(|x| x.parse::<u64>().unwrap_or(0));
+    n.next().unwrap_or(0) * 10000 + n.next().unwrap_or(0) * 100 + n.next().unwrap_or(0)
+}
+
+fn update_agent(secs: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout(Duration::from_secs(secs)).try_proxy_from_env(true).build()
+}
+
+fn fetch_latest() -> Result<serde_json::Value, String> {
+    let cur = version_code(env!("CARGO_PKG_VERSION"));
+    let url = format!("https://{UPDATE_HOST}/api/apps/{UPDATE_APP_ID}/latest?current={cur}");
+    let resp = update_agent(10).get(&url).call().map_err(|_| "업데이트 서버에 연결하지 못했습니다.".to_string())?;
+    let mut v: serde_json::Value = serde_json::from_reader(resp.into_reader().take(1024 * 1024)).map_err(|e| e.to_string())?;
+    let newer = v["versionCode"].as_u64().unwrap_or(0) > cur;
+    // 서버가 update: true 라고 해도 버전이 실제로 더 높을 때만 업데이트로 본다.
+    v["update"] = serde_json::Value::Bool(newer && v["update"].as_bool().unwrap_or(true));
+    Ok(v)
+}
+
+#[tauri::command]
+fn update_info() -> serde_json::Value {
+    serde_json::json!({ "versionName": env!("CARGO_PKG_VERSION"), "samsung": false })
+}
+
+#[tauri::command(async)]
+fn update_check() -> Result<serde_json::Value, String> {
+    fetch_latest()
+}
+
+#[tauri::command(async)]
+fn update_install(app: tauri::AppHandle) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    let l = fetch_latest()?;
+    if !l["update"].as_bool().unwrap_or(false) {
+        return Err("이미 최신 버전입니다.".into());
+    }
+    let want = l["sha256"].as_str().unwrap_or("").to_lowercase();
+    if want.is_empty() {
+        return Err("업데이트 정보에 SHA-256 값이 없어 설치하지 않았습니다.".into());
+    }
+    let url = tauri::Url::parse(l["latestUrl"].as_str().or(l["url"].as_str()).unwrap_or("")).map_err(|_| "내려받을 주소가 올바르지 않습니다.".to_string())?;
+    if url.scheme() != "https" || url.host_str() != Some(UPDATE_HOST) {
+        return Err("내려받을 주소가 올바르지 않습니다.".into());
+    }
+    let resp = update_agent(600).get(url.as_str()).call().map_err(|e| format!("내려받기 실패: {e}"))?;
+    let mut data = Vec::new();
+    resp.into_reader().take(512 * 1024 * 1024).read_to_end(&mut data).map_err(|e| e.to_string())?;
+    let got: String = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
+    if got != want {
+        return Err("내려받은 파일의 SHA-256이 맞지 않습니다. 다시 시도하세요.".into());
+    }
+    let dir = std::env::temp_dir().join("CloudNote-update");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let ver = l["versionName"].as_str().unwrap_or("new").replace(|c: char| !(c.is_ascii_alphanumeric() || c == '.'), "");
+    let file = dir.join(format!("CloudNote-Setup-{ver}.exe"));
+    std::fs::write(&file, &data).map_err(|e| e.to_string())?;
+    // /P: 진행 표시만 하고 묻지 않음, /R: 끝나면 앱을 다시 실행. 설치 프로그램이 덮어쓸 수 있게 이 앱은 끝낸다.
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new(&file).args(["/P", "/R"]).spawn().map_err(|e| format!("설치 프로그램을 실행하지 못했습니다: {e}"))?;
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+        Err("자동 설치는 Windows에서만 됩니다.".into())
+    }
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![http, sftp, open_url])
+        .invoke_handler(tauri::generate_handler![http, sftp, open_url, google_login, ink_ready, ink_recognize, save_file, update_info, update_check, update_install])
         .run(tauri::generate_context!())
         .expect("앱을 시작하지 못했습니다");
 }
@@ -274,6 +545,12 @@ mod tests {
         let headers = HashMap::from([("Content-Type".to_string(), "application/x-www-form-urlencoded".to_string())]);
         let r = http(HttpReq { method: "POST".into(), url: "https://oauth2.googleapis.com/device/code".into(), headers, body: Some("client_id=x&scope=email".into()), body_b64: None }).unwrap();
         assert!(r.status >= 400 && r.body.contains("error"), "{} {}", r.status, r.body);
+    }
+
+    #[test]
+    fn version_code_matches_portal_rule() {
+        assert_eq!(version_code("0.1.1"), 101);
+        assert_eq!(version_code("1.2.0"), 10200);
     }
 
     #[test]

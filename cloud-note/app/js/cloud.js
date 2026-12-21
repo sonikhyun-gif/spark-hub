@@ -2,7 +2,8 @@
 //   list()            -> [{ name, rev, ref }]
 //   getMany(items)    -> [text | null]
 //   putMany([{ name, text, ref }]) -> [{ rev, ref }]
-import { http, json, sftp, platform } from './bridge.js';
+import { http, json, sftp, platform, google } from './bridge.js';
+import { GOOGLE } from './oauth.js';
 import { loadSettings, saveSettings } from './store.js';
 
 const GAPI = 'https://www.googleapis.com';
@@ -23,7 +24,30 @@ async function pool(items, n, fn) {
   return out;
 }
 
-// ---- Google Drive: 기기 코드 방식 로그인 (PC·모바일 모두 같은 절차) ----
+// ---- Google Drive 로그인 ----
+// 휴대폰: 기기의 Google 계정 (mode 'account'). PC: 브라우저 로그인 (mode 'pkce'). 그 밖에는 기기 코드 방식.
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+export const builtinClient = () => !!GOOGLE.clientId;
+// 설정에 직접 넣은 값이 있으면 그것을, 없으면 앱에 든 값을 쓴다.
+const client = d => d.clientId ? { id: d.clientId, secret: d.clientSecret || '' } : { id: GOOGLE.clientId, secret: GOOGLE.clientSecret };
+export async function driveLoginMobile() {
+  const account = await google.pick();
+  await google.token(account);   // 처음이면 여기서 권한 동의 화면이 뜬다.
+  return patchSettings('drive', { mode: 'account', account, refreshToken: null, accessToken: null, exp: 0, folderId: null });
+}
+export async function driveLoginPc(d) {
+  const c = client(d);
+  if (!c.id) throw new Error('Google 클라이언트 ID가 없습니다. 아래 "직접 넣기"에 값을 넣어 주세요.');
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48))), state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const r = await google.loginPc({ clientId: c.id, scope: SCOPE, challenge, state });
+  const t = await json({ method: 'POST', url: OAUTH + '/token', ...form({ client_id: c.id, client_secret: c.secret, code: r.code, code_verifier: verifier, redirect_uri: r.redirectUri, grant_type: 'authorization_code' }) });
+  if (!t.refresh_token) throw new Error('Google이 계속 쓸 수 있는 권한을 주지 않았습니다. 다시 시도하세요.');
+  return patchSettings('drive', { mode: 'pkce', account: null, refreshToken: t.refresh_token, accessToken: t.access_token, exp: Date.now() + t.expires_in * 1000, folderId: null });
+}
+export function driveConnected(d = loadSettings().drive || {}) { return d.mode === 'account' ? !!d.account : !!d.refreshToken; }
+export function driveDisconnect() { return patchSettings('drive', { mode: null, account: null, refreshToken: null, accessToken: null, exp: 0, folderId: null }); }
+
 export function driveBegin(d) {
   return json({ method: 'POST', url: OAUTH + '/device/code', ...form({ client_id: d.clientId, scope: SCOPE }) });
 }
@@ -35,7 +59,7 @@ export async function drivePoll(d, start, signal) {
     if (signal.aborted) throw new Error('취소했습니다.');
     try {
       const t = await json({ method: 'POST', url: OAUTH + '/token', ...form({ client_id: d.clientId, client_secret: d.clientSecret, device_code: start.device_code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }) });
-      return patchSettings('drive', { refreshToken: t.refresh_token, accessToken: t.access_token, exp: Date.now() + t.expires_in * 1000, folderId: null });
+      return patchSettings('drive', { mode: 'device', account: null, refreshToken: t.refresh_token, accessToken: t.access_token, exp: Date.now() + t.expires_in * 1000, folderId: null });
     } catch (e) {
       const code = e.data?.error;
       if (code === 'slow_down') wait += 5000;
@@ -47,15 +71,21 @@ export async function drivePoll(d, start, signal) {
 
 function drive() {
   let d = loadSettings().drive || {};
-  if (!d.refreshToken) throw new Error('Google 계정을 먼저 연결하세요.');
+  if (!driveConnected(d)) throw new Error('Google 계정을 먼저 연결하세요.');
+  let fresh = false;
   async function token() {
-    if (d.accessToken && d.exp > Date.now() + 60000) return d.accessToken;
-    const t = await json({ method: 'POST', url: OAUTH + '/token', ...form({ client_id: d.clientId, client_secret: d.clientSecret, refresh_token: d.refreshToken, grant_type: 'refresh_token' }) });
+    if (!fresh && d.accessToken && d.exp > Date.now() + 60000) return d.accessToken;
+    let t;
+    if (d.mode === 'account') t = { access_token: await google.token(d.account, fresh), expires_in: 1800 };
+    else { const c = client(d); t = await json({ method: 'POST', url: OAUTH + '/token', ...form({ client_id: c.id, client_secret: c.secret, refresh_token: d.refreshToken, grant_type: 'refresh_token' }) }); }
+    fresh = false;
     d = patchSettings('drive', { accessToken: t.access_token, exp: Date.now() + t.expires_in * 1000 });
     return d.accessToken;
   }
   async function api(method, path, extra = {}) {
-    return json({ method, url: GAPI + path, ...extra, headers: { Authorization: 'Bearer ' + await token(), ...extra.headers } });
+    const go = async () => json({ method, url: GAPI + path, ...extra, headers: { Authorization: 'Bearer ' + await token(), ...extra.headers } });
+    // 토큰이 도중에 못 쓰게 됐으면 한 번만 새로 받아 다시 해 본다.
+    try { return await go(); } catch (e) { if (e.status !== 401) throw e; fresh = true; return go(); }
   }
   async function folder() {
     if (d.folderId) return d.folderId;

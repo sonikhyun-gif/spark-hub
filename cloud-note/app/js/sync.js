@@ -1,5 +1,6 @@
 // 동기화: 노트 하나가 클라우드의 파일 하나(<id>.json). 삭제도 "삭제됨" 표시를 남겨 다른 기기에 전한다.
-import { allNotes, allMeta, getNote, getMeta, putMeta, putNoteRaw, saveLocal, newId, loadSettings } from './store.js';
+import { allNotes, allMeta, getNote, getMeta, putMeta, putNoteRaw, saveLocal, newId, loadSettings, allFileIds, getFile, putFile } from './store.js';
+import { fileIds } from './files.js';
 import { backend } from './cloud.js';
 import { sendToNotion } from './notion.js';
 
@@ -19,7 +20,9 @@ export function syncNow() {
   return running;
 }
 
-const same = (a, b) => a.updatedAt === b.updatedAt && !!a.deleted === !!b.deleted && a.title === b.title && a.html === b.html && JSON.stringify(a.strokes) === JSON.stringify(b.strokes);
+// 내용이 같은지: Notion 전송 기록만 빼고 통째로 견준다.
+const strip = n => JSON.stringify({ ...n, notion: undefined });
+const same = (a, b) => strip(a) === strip(b);
 const valid = n => n && typeof n.id === 'string' && typeof n.updatedAt === 'number';
 
 async function run() {
@@ -30,7 +33,8 @@ async function run() {
   try {
     await beforeSync();
     const changed = [];
-    const remote = (await be.list()).filter(f => /^[a-z0-9]+\.json$/.test(f.name));
+    const listing = await be.list();
+    const remote = listing.filter(f => /^[a-z0-9]+\.json$/.test(f.name));
     const metas = new Map((await allMeta()).map(m => [m.id, m]));
 
     // 1) 클라우드에서 바뀐 것 받기
@@ -72,17 +76,31 @@ async function run() {
       await putMeta(m);
     }
 
+    // 2-1) 첨부(사진·PDF 쪽·파일): 한 번 올리면 바뀌지 않으므로, 없는 쪽에만 채운다.
+    const need = new Set();
+    for (const n of await allNotes()) if (!n.deleted) for (const id of fileIds(n)) need.add(id);
+    const have = new Set(await allFileIds());
+    const far = new Map(listing.filter(f => /^f-[a-z0-9]+\.dat$/.test(f.name)).map(f => [f.name.slice(2, -4), f]));
+    let gotFiles = false;
+    for (const id of need) {
+      if (have.has(id) && !far.has(id)) await be.putMany([{ name: `f-${id}.dat`, text: JSON.stringify(await getFile(id)), ref: null }]);
+      else if (!have.has(id) && far.has(id)) {
+        const [t] = await be.getMany([far.get(id)]);
+        try { const f = JSON.parse(t); if (f?.id === id && typeof f.data === 'string' && f.data.startsWith('data:')) { await putFile(f); gotFiles = true; } } catch { /* 올리는 중인 파일. 다음에 다시 받는다. */ }
+      }
+    }
+
     // 3) Notion 자동 전송 (이 기기에서 내용을 고친 노트만)
     const s = loadSettings();
     let notionErr = '';
     if (s.notion?.auto && s.notion.token && s.notion.parent) {
       for (const u of ups) {
         const n = u.note;
-        if (n.deleted || n.notion?.at === n.updatedAt) continue;
+        if (n.deleted || n.trashed || n.locked || n.notion?.at === n.updatedAt) continue;
         try { await sendToNotion(n.id); changed.push(n.id); } catch (e) { notionErr = e.message; }
       }
     }
-    emit({ state: 'ok', at: Date.now(), changed, message: notionErr && 'Notion 전송 실패: ' + notionErr });
+    emit({ state: 'ok', at: Date.now(), changed, files: gotFiles, message: notionErr && 'Notion 전송 실패: ' + notionErr });
   } catch (e) {
     console.error(e);
     emit({ state: 'error', message: e.message || String(e) });

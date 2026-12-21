@@ -39,3 +39,44 @@ export async function json(req) {
   }
   return data;
 }
+
+// 앱 스스로 업데이트 (설치한 앱에서만). check() -> { update, versionName, notes, ... }
+// PC는 install()이 설치 프로그램을 띄우고 앱을 끝낸다. 보안 설정 열기는 Android에만 있다.
+const upd = cmd => (tauri ? tauri.invoke('update_' + cmd) : cap.nativePromise('AppUpdate', cmd, {})).catch(e => { throw msg(e); });
+export const update = tauri || cap ? {
+  info: () => upd('info'),
+  check: () => upd('check'),
+  install: () => upd('install'),
+  openSecuritySettings: () => cap ? upd('openSecuritySettings') : Promise.resolve(),
+  biometric: cap ? () => upd('biometric') : null,   // 지문·얼굴 확인 (Android)
+} : null;
+
+// 파일을 기기의 다운로드 폴더에 저장한다. data는 data: 주소. 저장한 위치(또는 이름)를 돌려준다.
+export async function saveFile(name, data) {
+  const [head, b64] = data.split(','), mime = head.slice(5).split(';')[0] || 'application/octet-stream';
+  try {
+    if (tauri) return (await tauri.invoke('save_file', { name, b64 }));
+    if (cap) return (await cap.nativePromise('AppUpdate', 'saveFile', { name, b64, mime })).path;
+  } catch (e) { throw msg(e); }
+  const a = document.createElement('a'); a.href = data; a.download = name; a.click();
+  return name;
+}
+// 휴대폰은 웹 화면의 인쇄 명령이 없어 네이티브 인쇄 창을 부른다.
+export const nativePrint = title => cap.nativePromise('AppUpdate', 'print', { title }).catch(e => { throw msg(e); });
+
+// Google 로그인. PC는 브라우저로 로그인해 승인 코드를 받고, 휴대폰은 기기에 있는 Google 계정을 쓴다.
+const gcall = (cmd, req) => cap.nativePromise('GoogleAuth', cmd, req).catch(e => { throw msg(e); });
+export const google = {
+  loginPc: req => tauri.invoke('google_login', { req }).catch(e => { throw msg(e); }),
+  pick: () => gcall('pick', {}).then(r => r.account),
+  token: (account, fresh = false) => gcall('token', { account, fresh }).then(r => r.token),
+};
+
+// 손글씨 인식 (설치한 앱에서만). lines: [[ [x,y,x,y,…], … ], …] -> 줄마다 읽은 글자
+export const inkText = tauri ? {
+  ready: lang => tauri.invoke('ink_ready', { lang }),
+  recognize: (lang, lines) => tauri.invoke('ink_recognize', { req: { lang, lines } }).catch(e => { throw msg(e); }),
+} : cap ? {
+  ready: lang => cap.nativePromise('InkText', 'ready', { lang }).then(r => r.ready),
+  recognize: (lang, lines) => cap.nativePromise('InkText', 'recognize', { lang, lines }).then(r => r.texts).catch(e => { throw msg(e); }),
+} : null;
