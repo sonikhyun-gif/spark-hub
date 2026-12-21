@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#f6f5f1">
+<title>클라우드 노트</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <header>
+      <h1>클라우드 노트</h1>
+      <button id="btn-settings" class="icon" title="설정" aria-label="설정">⚙</button>
+    </header>
+    <div class="side-tools">
+      <input id="search" type="search" placeholder="노트 검색" autocomplete="off">
+      <button id="btn-new" class="primary">＋ 새 노트</button>
+    </div>
+    <ul id="list"></ul>
+    <footer><button id="sync-status" title="지금 동기화">클라우드 미설정</button></footer>
+  </aside>
+
+  <main id="main">
+    <div id="empty">노트를 고르거나 새로 만드세요.</div>
+    <section id="editor" hidden>
+      <div class="bar">
+        <button id="btn-back" class="icon" aria-label="목록">‹</button>
+        <input id="title" placeholder="제목" autocomplete="off">
+        <button id="btn-undo" class="icon" title="실행 취소" aria-label="실행 취소">↶</button>
+        <button id="btn-redo" class="icon" title="다시 실행" aria-label="다시 실행">↷</button>
+        <button id="btn-notion" title="Notion으로 보내기">Notion</button>
+        <button id="btn-del" title="노트 삭제">삭제</button>
+      </div>
+      <div class="bar tools">
+        <div class="seg" id="mode">
+          <button data-mode="text">글자</button>
+          <button data-mode="draw">손글씨</button>
+        </div>
+        <div id="text-tools" class="group">
+          <button data-cmd="bold" title="굵게"><b>가</b></button>
+          <button data-cmd="italic" title="기울임"><i>가</i></button>
+          <button data-cmd="underline" title="밑줄"><u>가</u></button>
+          <button data-cmd="strikeThrough" title="취소선"><s>가</s></button>
+          <span class="sep"></span>
+          <button data-block="h1" title="큰 제목">제목1</button>
+          <button data-block="h2" title="작은 제목">제목2</button>
+          <button data-block="div" title="본문">본문</button>
+          <span class="sep"></span>
+          <button data-cmd="insertUnorderedList" title="글머리 기호">• 목록</button>
+          <button data-cmd="insertOrderedList" title="번호 목록">1. 목록</button>
+        </div>
+        <div id="draw-tools" class="group" hidden>
+          <div class="seg" id="tools"></div>
+          <button id="btn-color" type="button" title="색 고르기" aria-label="색 고르기"></button>
+          <div id="swatches"></div>
+          <label class="width">굵기 <input id="width" type="range" min="1" max="40" step="0.5"></label>
+          <label class="width" id="alpha-wrap">진하기 <input id="alpha" type="range" min="10" max="100" step="5"></label>
+          <canvas id="preview" width="180" height="68" title="미리보기"></canvas>
+          <label class="check"><input id="finger" type="checkbox"> 손가락으로 쓰기</label>
+        </div>
+      </div>
+      <div id="color-pop" hidden>
+        <div id="color-grid"></div>
+        <label class="custom">직접 고르기 <input id="color" type="color"></label>
+      </div>
+      <div id="scroll">
+        <div id="ink"></div>
+        <div id="wrap"><div id="paper"><div id="text" contenteditable="true" spellcheck="false"></div></div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<dialog id="dlg-settings">
+  <form method="dialog" id="settings-form">
+    <h2>설정</h2>
+    <fieldset>
+      <legend>클라우드 동기화</legend>
+      <label>저장 위치
+        <select name="cloud">
+          <option value="">사용 안 함 (이 기기에만 저장)</option>
+          <option value="drive">Google Drive</option>
+          <option value="sftp">SFTP 서버</option>
+        </select>
+      </label>
+      <div data-show="drive">
+        <label>OAuth 클라이언트 ID <input name="driveClientId" autocomplete="off"></label>
+        <label>클라이언트 보안 비밀번호 <input name="driveClientSecret" type="password" autocomplete="off"></label>
+        <div class="row"><button type="button" id="btn-drive-connect">Google 계정 연결</button><span id="drive-state"></span></div>
+        <div id="drive-code" hidden></div>
+      </div>
+      <div data-show="sftp">
+        <div class="row2"><label>호스트 <input name="sftpHost" autocomplete="off"></label><label class="narrow">포트 <input name="sftpPort" type="number" value="22"></label></div>
+        <label>사용자 <input name="sftpUser" autocomplete="off"></label>
+        <label>비밀번호 <input name="sftpPassword" type="password" autocomplete="off"></label>
+        <label>개인 키 (선택, 비밀번호 대신) <textarea name="sftpKey" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
+        <label>서버 폴더 <input name="sftpDir" value="cloudnote" autocomplete="off"></label>
+        <div class="row"><button type="button" id="btn-sftp-test">연결 테스트</button><span id="sftp-state"></span></div>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Notion 연동</legend>
+      <label>통합 토큰 <input name="notionToken" type="password" autocomplete="off" placeholder="ntn_..."></label>
+      <label>노트를 넣을 상위 페이지 주소 <input name="notionParent" autocomplete="off" placeholder="https://www.notion.so/..."></label>
+      <label class="check"><input name="notionAuto" type="checkbox"> 동기화할 때 바뀐 노트를 Notion에도 자동으로 보내기</label>
+      <div class="row"><button type="button" id="btn-notion-test">연결 테스트</button><span id="notion-state"></span></div>
+    </fieldset>
+    <div class="actions"><button value="cancel">닫기</button><button value="save" class="primary">저장</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-confirm">
+  <form method="dialog">
+    <p id="confirm-msg"></p>
+    <div class="actions"><button value="cancel">취소</button><button value="ok" class="primary" id="confirm-ok">확인</button></div>
+  </form>
+</dialog>
+<div id="toast" hidden></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

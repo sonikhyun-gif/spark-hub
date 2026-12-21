@@ -1,0 +1,6 @@
+{
+  "appId": "com.sparkhub.cloudnote",
+  "appName": "클라우드 노트",
+  "webDir": "../app",
+  "server": { "androidScheme": "https" }
+}
