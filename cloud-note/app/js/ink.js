@@ -86,8 +86,15 @@ function paint(ctx, s) {
 }
 
 let scratch;
+// 글자 획(t: 'tx'): 손글씨를 글자로 바꾼 것. p 는 글자 상자의 왼쪽 위와 오른쪽 아래, w 는 글자 크기.
+export const TEXT_FONT = 'system-ui,"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif';
 export function drawStroke(ctx, s) {
   if (!s.p.length) return;
+  if (s.t === 'tx') {
+    ctx.globalAlpha = s.a ?? 1; ctx.fillStyle = s.c; ctx.font = `${s.w}px ${TEXT_FONT}`; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+    ctx.fillText(s.text || '', s.p[0], s.p[1]); ctx.globalAlpha = 1;
+    return;
+  }
   const a = s.a ?? (s.t === 'hl' ? 0.45 : 1), g = GRAIN[s.t], soft = s.t === 'wc';
   if (!g && !soft && (a >= 1 || !variable(s.t) || s.p.length === 3)) { ctx.globalAlpha = a; paint(ctx, s); ctx.globalAlpha = 1; return; }
   // 굵기가 변하는 반투명 획은 구간이 겹쳐 얼룩지지 않게, 따로 진하게 그린 뒤 한 번에 투명도를 준다.
@@ -124,7 +131,7 @@ export function bbox(s) {
   if (!b) {
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     for (let i = 0; i < s.p.length; i += 3) { x0 = Math.min(x0, s.p[i]); x1 = Math.max(x1, s.p[i]); y0 = Math.min(y0, s.p[i + 1]); y1 = Math.max(y1, s.p[i + 1]); }
-    const m = s.w * (s.t === 'hl' ? 0.5 : s.t === 'wc' ? 1.6 : s.t === 'fp' ? 1.0 : 0.8) + 1;
+    const m = s.t === 'tx' ? 2 : s.w * (s.t === 'hl' ? 0.5 : s.t === 'wc' ? 1.6 : s.t === 'fp' ? 1.0 : 0.8) + 1;
     boxes.set(s, b = [x0 - m, y0 - m, x1 + m, y1 + m]);
   }
   return b;
@@ -139,6 +146,7 @@ function segDist(px, py, ax, ay, bx, by) {
 function hit(s, x, y, r) {
   const b = bbox(s);
   if (x < b[0] - r || x > b[2] + r || y < b[1] - r || y > b[3] + r) return false;
+  if (s.t === 'tx') return true;
   const p = s.p, lim = r + s.w / 2;
   if (p.length === 3) return Math.hypot(x - p[0], y - p[1]) <= lim;
   for (let i = 3; i < p.length; i += 3) if (segDist(x, y, p[i - 3], p[i - 2], p[i], p[i + 1]) <= lim) return true;
@@ -297,11 +305,23 @@ export class Ink {
   // 지금 레이어의 획만 지우거나 고를 수 있다.
   mine(s) { return (s.l || 0) === this.layer; }
   // 획 하나를 확정해 넣는다 (확대 필기창 등 바깥에서도 쓴다).
-  commit(s) {
+  commit(s, shape) {
     if (this.layer) s.l = this.layer;
     this.strokes.push(s); this.pushOp({ add: s });
     if (this.strokes.some(x => (x.l || 0) > this.layer)) this.draw(); else { drawStroke(this.base.getContext('2d'), s); this.onDraw?.(); }
     this.onChange();
+    this.onStroke?.(s, !!shape);
+  }
+  // 획 여러 개를 다른 획으로 바꾼다 (손글씨 → 글자). 되돌리기 한 번으로 돌아간다.
+  replace(old, add) {
+    const before = this.strokes.slice(), gone = new Set(old);
+    if (!before.some(x => gone.has(x))) return false;
+    const at = before.findIndex(x => gone.has(x)), after = before.filter(x => !gone.has(x));
+    after.splice(Math.min(at, after.length), 0, ...add);
+    this.strokes.splice(0, this.strokes.length, ...after);
+    this.pushOp({ swap: { b: before, a: after } });
+    this.setSel(this.sel.filter(x => !gone.has(x))); this.draw(); this.onChange();
+    return true;
   }
   redraw() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
   draw() {
@@ -570,12 +590,12 @@ export class Ink {
       this.erasing = null; this.eraseAt = null; this.drawLive();
       return;
     }
-    let s = this.cur; this.cur = null;
+    let s = this.cur, shape = false; this.cur = null;
     if (s && !cancelled) {
       // 도형 보정: 켜 두었거나, 다 그리고 잠깐 멈췄다 떼면 반듯한 도형으로 바꾼다.
-      if (s.t !== 'hl' && (this.snap || e.timeStamp - (this.movedAt ?? e.timeStamp) > 350)) s = snapShape(s) || s;
+      if (s.t !== 'hl' && (this.snap || e.timeStamp - (this.movedAt ?? e.timeStamp) > 350)) { const sh = snapShape(s); if (sh) { s = sh; shape = true; } }
       this.holdAt = null;
-      this.commit(s);
+      this.commit(s, shape);
     }
     this.drawLive();
   }

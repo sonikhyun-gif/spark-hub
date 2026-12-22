@@ -7,7 +7,9 @@ import { platform, openUrl, update } from './bridge.js';
 import { ZoomPad } from './zoom.js';
 import { picking, pickFile, addImage, addAttachment, importPdf, hydrate, saveAttachment, exportImage, printNote } from './files.js';
 import { getFile } from './store.js';
-import { handAvailable, handReady, recognize, inkSig } from './hand.js';
+import { handAvailable, handReady, recognize, inkSig, groupLines } from './hand.js';
+import { inkText } from './bridge.js';
+import { TEXT_FONT } from './ink.js';
 import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines, readHandImage } from './ai.js';
 import { renderNote } from './files.js';
 import { shareText } from './bridge.js';
@@ -111,7 +113,7 @@ function renderViews() {
 }
 const inView = n => view === 'trash' ? !!n.trashed : !n.trashed && (view === 'all' || (view === 'fav' && n.fav) || (view[1] === ':' && (view[0] === 'f' ? n.folder === view.slice(2) : (n.tags || []).includes(view.slice(2)))));
 // 검색은 제목, 본문, 폴더, 태그, 글자로 바꿔 둔 손글씨까지 본다.
-const haystack = n => n.locked ? '' : [n.title, plain(n), n.folder, (n.tags || []).join(' '), n.inkText].filter(Boolean).join('\n').toLowerCase();
+const haystack = n => n.locked ? '' : [n.title, plain(n), n.folder, (n.tags || []).join(' '), n.inkText, ...(n.strokes || []).filter(x => x.t === 'tx').map(x => x.text)].filter(Boolean).join('\n').toLowerCase();
 // 목록 보기 방식: 줄 목록 또는 썸네일(노트 윗부분을 작게 그린 카드).
 let listMode = loadSettings().listMode === 'grid' ? 'grid' : 'rows';
 const thumbCache = new Map();   // id:updatedAt -> 그려 둔 그림 주소
@@ -965,18 +967,76 @@ function aiSource() {
 }
 // 손글씨를 글자로: 고른 필기가 있으면 그것만, 없으면 보이는 필기 전체. 기기의 인식기를 먼저 쓰고, 없거나 실패하면 Spark의 Claude가 그림을 읽는다.
 const HAND_TASK = { id: 'hand', label: '손글씨를 글자로', hint: '펜으로 쓴 글씨를 읽어 글자로 넣습니다 (필기를 골라 두면 그것만)' };
-const aiHandStrokes = () => (ink.sel?.length ? ink.sel : ink.strokes.filter(s => !ink.hiddenLayers?.has?.(s.l || 0))).filter(s => s.t !== 'hl');
+const aiHandStrokes = () => (ink.sel?.length ? ink.sel : ink.strokes.filter(s => !ink.hiddenLayers?.has?.(s.l || 0))).filter(s => s.t !== 'hl' && s.t !== 'tx');
 async function aiReadHand() {
   const strokes = aiHandStrokes().slice();
   if (handAvailable()) {
     try { const t = await recognize(strokes, handLang()); if (t) return { text: t, by: 'device' }; } catch { /* Spark로 넘어간다 */ }
   }
+  return { text: await readHandImage(await handImage(strokes)), by: 'spark' };
+}
+// 글자 보정: 쓰고 잠깐 멈추면 방금 쓴 획을 줄별로 읽어 그 자리에 글자로 바꿔 놓는다 (도형 보정처럼 쓰는 동안 동작).
+const LIVE_WAIT = 900;
+let livePending = [], liveTimer = 0, liveBusy = false, liveNote = null, liveWarned = false;
+const measure = document.createElement('canvas').getContext('2d');
+function textStroke(line, textStr) {
+  let x0 = Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const st of line) for (let k = 0; k < st.p.length; k += 3) { x0 = Math.min(x0, st.p[k]); y0 = Math.min(y0, st.p[k + 1]); y1 = Math.max(y1, st.p[k + 1]); }
+  const size = Math.round(Math.max(13, Math.min(72, (y1 - y0) * 0.9)));
+  measure.font = `${size}px ${TEXT_FONT}`;
+  const w = measure.measureText(textStr).width, top = (y0 + y1) / 2 - size * 0.6;
+  const first = line[0], r = v => Math.round(v * 10) / 10;
+  const t = { t: 'tx', c: first.c, w: size, text: textStr, p: [r(x0), r(top), 0.5, r(x0 + w), r(top + size * 1.2), 0.5] };
+  if (first.l) t.l = first.l;
+  return t;
+}
+async function liveConvert() {
+  if (liveBusy) { liveTimer = setTimeout(liveConvert, 400); return; }
+  if (ink.cur) { liveTimer = setTimeout(liveConvert, LIVE_WAIT); return; }   // 아직 쓰는 중
+  const batch = livePending.filter(st => ink.strokes.includes(st)); livePending = [];
+  if (!batch.length || !cur || cur.id !== liveNote) return;
+  liveBusy = true;
+  try {
+    const lines = groupLines(batch);
+    if (!lines.length) return;
+    let texts = null;
+    if (inkText) { try { texts = await inkText.recognize(handLang(), lines.map(l => l.map(st => { const o = []; for (let k = 0; k < st.p.length; k += 3) o.push(st.p[k], st.p[k + 1]); return o; }))); } catch { texts = null; } }
+    if (!texts) {
+      // 기기에 인식기가 없으면 Spark의 Claude가 그림을 읽는다. 줄 수가 맞으면 줄별로, 아니면 첫 줄 자리에 한 덩어리로 넣는다.
+      const got = (await readHandImage(await handImage(batch))).split('\n').map(x => x.trim()).filter(Boolean);
+      texts = got.length === lines.length ? got : got.length ? [got.join(' ')] : [];
+      if (texts.length === 1 && lines.length > 1) lines.splice(0, lines.length, lines.flat());
+    }
+    if (!cur || cur.id !== liveNote) return;
+    const old = [], add = [];
+    lines.forEach((line, i) => { const tx = (texts[i] || '').trim(); if (tx) { old.push(...line); add.push(textStroke(line, tx)); } });
+    if (add.length) ink.replace(old, add);
+  } catch (e) {
+    if (!liveWarned) { liveWarned = true; toast('글자 보정 실패: ' + e.message, 6000); }
+  } finally { liveBusy = false; }
+}
+ink.onStroke = (st, shape) => {
+  if (!$('#live-hand').checked || shape || st.t === 'hl' || st.t === 'tx' || !cur) return;
+  if (liveNote !== cur.id) { livePending = []; liveNote = cur.id; }
+  livePending.push(st);
+  clearTimeout(liveTimer); liveTimer = setTimeout(liveConvert, LIVE_WAIT);
+};
+// 다시 쓰기 시작하면 멈춤 시간을 새로 잰다.
+$('#ink').addEventListener('pointerdown', () => { if (livePending.length) { clearTimeout(liveTimer); liveTimer = setTimeout(liveConvert, LIVE_WAIT + 600); } }, true);
+$('#live-hand').checked = !!loadSettings().liveHand;
+$('#live-hand').addEventListener('change', e => {
+  const st = loadSettings(); st.liveHand = e.target.checked; saveSettings(st);
+  liveWarned = false; if (!e.target.checked) { clearTimeout(liveTimer); livePending = []; }
+  else toast(platform === 'mobile' ? '쓰고 잠깐 멈추면 글자로 바뀝니다.' : '쓰고 잠깐 멈추면 글자로 바뀝니다. 기기에 필기 인식이 없으면 Spark가 읽어 몇 초 걸립니다.', 4000);
+});
+// 필기를 흰 바탕 그림으로 만든다 (Spark의 Claude가 읽을 때 쓴다).
+async function handImage(strokes) {
   let y0 = Infinity, y1 = 0;
   for (const s of strokes) for (let k = 1; k < s.p.length; k += 3) { y0 = Math.min(y0, s.p[k]); y1 = Math.max(y1, s.p[k]); }
   const top = Math.max(0, y0 - 30), height = Math.min(y1 - top + 30, 6000);
   const moved = strokes.map(s => ({ ...s, p: s.p.map((v, k) => k % 3 === 1 ? v - top : v) }));
   const c = await renderNote({ textEl: document.createElement('div'), strokes: moved, bg: { c: '#ffffff' }, pages: [], height, dark: false }, Math.min(1.5, 7000 / height));
-  return { text: await readHandImage(c.toDataURL('image/jpeg', 0.85)), by: 'spark' };
+  return c.toDataURL('image/jpeg', 0.85);
 }
 function aiStage(result) {
   $('#ai-tasks').hidden = result; $('#ai-result').hidden = !result;

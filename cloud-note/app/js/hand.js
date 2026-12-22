@@ -8,7 +8,7 @@ export const handAvailable = () => !!inkText;
 export function groupLines(strokes) {
   const items = [];
   strokes.forEach((s, i) => {
-    if (s.t === 'hl' || s.p.length < 3) return;
+    if (s.t === 'hl' || s.t === 'tx' || s.p.length < 3) return;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let k = 0; k < s.p.length; k += 3) { x0 = Math.min(x0, s.p[k]); x1 = Math.max(x1, s.p[k]); y0 = Math.min(y0, s.p[k + 1]); y1 = Math.max(y1, s.p[k + 1]); }
     items.push({ s, i, x0, y0, x1, y1, cy: (y0 + y1) / 2 });
