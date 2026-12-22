@@ -32,6 +32,9 @@ namespace SparkZip
         public readonly string KeyName;
         readonly X509Certificate2 _ca;
 
+        /// <summary>Why the last enrolment or certificate check failed (for logs and tests).</summary>
+        public string LastError;
+
         public FixClient(string app, string stateDir, string keyName, X509Certificate2 ca)
         {
             App = app; StateDir = stateDir; KeyName = keyName; _ca = ca;
@@ -144,19 +147,21 @@ namespace SparkZip
             try
             {
                 var now = DateTime.UtcNow;
-                if (now < c.NotBefore.ToUniversalTime() || now > c.NotAfter.ToUniversalTime()) return false;
-                if (!c.Subject.Contains("O=" + App)) return false;
+                if (now < c.NotBefore.ToUniversalTime() || now > c.NotAfter.ToUniversalTime()) return Fail("outside validity " + c.NotBefore + " - " + c.NotAfter);
+                if (!c.Subject.Contains("O=" + App)) return Fail("subject " + c.Subject);
                 using (var pub = c.GetECDsaPublicKey())
                 {
-                    if (pub == null) return false;
+                    if (pub == null) return Fail("no EC public key");
                     var a = pub.ExportParameters(false).Q; var b = key.ExportParameters(false).Q;
-                    if (!a.X.SequenceEqual(b.X) || !a.Y.SequenceEqual(b.Y)) return false;
+                    if (!a.X.SequenceEqual(b.X) || !a.Y.SequenceEqual(b.Y)) return Fail("public key is not this PC's");
                 }
-                if (!SignedBy(c, _ca)) return false;
+                if (!SignedBy(c, _ca)) return Fail("not signed by our CA: " + SignedByError);
                 return true;
             }
-            catch { return false; }
+            catch (Exception ex) { return Fail(ex.GetType().Name + ": " + ex.Message); }
         }
+
+        bool Fail(string why) { LastError = why; return false; }
 
         /// <summary>
         /// Returns a usable certificate, enrolling or renewing first when needed. Null when enrolment failed
@@ -190,9 +195,9 @@ namespace SparkZip
                 using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) text = r.ReadToEnd();
                 var m = Regex.Match(text, "\"cert\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
                 var der = m.Success ? FromPem(Regex.Unescape(m.Groups[1].Value)) : null;
-                if (der == null) { error = "no certificate in answer"; return null; }
+                if (der == null) { error = LastError = "no certificate in answer"; return null; }
                 var c = new X509Certificate2(der);
-                if (!Valid(c, key)) { error = "certificate not from our CA or not for this key"; return null; }
+                if (!Valid(c, key)) { error = "certificate refused: " + LastError; return null; }
                 Directory.CreateDirectory(StateDir);
                 File.WriteAllBytes(CertFile, der);
                 return c;
@@ -200,10 +205,10 @@ namespace SparkZip
             catch (WebException ex)
             {
                 var resp = ex.Response as HttpWebResponse;
-                error = resp != null ? "enroll HTTP " + (int)resp.StatusCode : ex.Status.ToString();
+                error = LastError = resp != null ? "enroll HTTP " + (int)resp.StatusCode : ex.Status.ToString();
                 return null;
             }
-            catch (Exception ex) { error = ex.Message; return null; }
+            catch (Exception ex) { error = LastError = ex.GetType().Name + ": " + ex.Message; return null; }
         }
 
         public static string Hex(byte[] b) { return string.Concat(b.Select(x => x.ToString("x2"))); }
@@ -262,11 +267,14 @@ namespace SparkZip
         /// True when <paramref name="cert"/> names <paramref name="ca"/> as issuer and carries a valid
         /// ECDSA-SHA256 signature from the CA's key. Done by hand so no Windows certificate cache is involved.
         /// </summary>
+        [ThreadStatic] static string SignedByError;
+
         public static bool SignedBy(X509Certificate2 cert, X509Certificate2 ca)
         {
+            SignedByError = null;
             try
             {
-                if (!cert.IssuerName.RawData.SequenceEqual(ca.SubjectName.RawData)) return false;
+                if (!cert.IssuerName.RawData.SequenceEqual(ca.SubjectName.RawData)) { SignedByError = "issuer name"; return false; }
                 byte[] der = cert.RawData;
                 int pos = 0, st, len;
                 Tlv(der, ref pos, out st, out len);                 // Certificate
@@ -275,15 +283,19 @@ namespace SparkZip
                 byte[] tbs = new byte[pos - tbsStart];
                 Buffer.BlockCopy(der, tbsStart, tbs, 0, tbs.Length);
                 Tlv(der, ref pos, out st, out len);                 // signatureAlgorithm
-                if (!der.Skip(st).Take(len).ToArray().Take(10).SequenceEqual(new byte[] { 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02 })) return false; // ecdsa-with-SHA256
+                if (!der.Skip(st).Take(len).ToArray().Take(10).SequenceEqual(new byte[] { 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02 })) { SignedByError = "algorithm"; return false; } // ecdsa-with-SHA256
                 pos = st + len;
                 Tlv(der, ref pos, out st, out len);                 // signatureValue BIT STRING
                 byte[] sig = new byte[len - 1];
                 Buffer.BlockCopy(der, st + 1, sig, 0, sig.Length);
                 using (var pub = ca.GetECDsaPublicKey())
-                    return pub != null && pub.VerifyData(tbs, DerSigToP1363(sig, 32), HashAlgorithmName.SHA256);
+                {
+                    bool ok = pub != null && pub.VerifyData(tbs, DerSigToP1363(sig, 32), HashAlgorithmName.SHA256);
+                    if (!ok) SignedByError = "signature";
+                    return ok;
+                }
             }
-            catch { return false; }
+            catch (Exception ex) { SignedByError = ex.GetType().Name + ": " + ex.Message; return false; }
         }
     }
 }

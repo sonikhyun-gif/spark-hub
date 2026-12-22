@@ -421,15 +421,15 @@ namespace SparkZip
             try
             {
                 int sent0 = Reporter.SendPending(srv, client, enroll);
-                Check("certificate from another CA refused, reports kept", sent0 == 0 && Pending().Length == 3 && enrolls == 1 && got.Count == 0, "sent=" + sent0 + " enrolls=" + enrolls);
+                Check("certificate from another CA refused, reports kept", sent0 == 0 && Pending().Length == 3 && enrolls == 1 && got.Count == 0, "sent=" + sent0 + " enrolls=" + enrolls + " err=" + client.LastError);
 
                 mode = "revoked";
                 sent0 = Reporter.SendPending(srv, client, enroll);
-                Check("enrolled; revoked (403) keeps reports", sent0 == 0 && Pending().Length == 3 && enrolls == 2 && got.Count == 1 && got[0].StartsWith("POST /api/reports SIGNED"), "sent=" + sent0 + " enrolls=" + enrolls + " got=" + got.Count);
+                Check("enrolled; revoked (403) keeps reports", sent0 == 0 && Pending().Length == 3 && enrolls == 2 && got.Count == 1 && got[0].StartsWith("POST /api/reports SIGNED"), "sent=" + sent0 + " enrolls=" + enrolls + " got=" + got.Count + " err=" + client.LastError);
 
                 mode = "ok"; got.Clear();
                 int sent = Reporter.SendPending(srv, client, enroll);
-                Check("reports sent and deleted", sent == 3 && Pending().Length == 0 && got.Count == 3, "sent=" + sent + " left=" + Pending().Length);
+                Check("reports sent and deleted", sent == 3 && Pending().Length == 0 && got.Count == 3, "sent=" + sent + " left=" + Pending().Length + " err=" + client.LastError);
                 Check("POST /api/reports signed with PC certificate", got.All(g => g.StartsWith("POST /api/reports SIGNED {")) && got.Any(g => g.Contains("\"kind\":\"crash\"")), string.Join(" || ", got.Select(g => g.Substring(0, Math.Min(120, g.Length)))));
                 Check("certificate reused, no new enrolment", enrolls == 2, "enrolls=" + enrolls);
 
