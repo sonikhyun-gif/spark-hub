@@ -1182,7 +1182,7 @@ sealAiToken().catch(() => {});   // 예전 버전이 그대로 저장해 둔 암
 const aiForm = () => ({ url: F.aiUrl.value.trim().replace(/\/+$/, ''), token: F.aiToken.value.trim(), phoneFirst: F.aiPhoneFirst.checked });
 async function aiSettingsState() {
   $('#ai-state').textContent = ''; $('#ai-phone-wrap').hidden = platform !== 'mobile';
-  const hint = $('#ai-hint'), base = '요약, 할 일 뽑기, 글 다듬기, 번역을 노트의 더보기 메뉴에서 씁니다. ';
+  const hint = $('#ai-hint'), base = '요약, 할 일 뽑기, 글 다듬기, 번역을 노트 위쪽의 AI 도우미 버튼으로 씁니다. ';
   hint.textContent = base + (platform === 'mobile' ? '폰 AI 상태를 확인하는 중…' : '내 Spark 서버의 Claude가 처리합니다.');
   if (platform !== 'mobile') return;
   const st = await phoneAiStatus();
