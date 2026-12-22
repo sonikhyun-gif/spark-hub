@@ -364,7 +364,7 @@ namespace SparkZip
             caReq.CertificateExtensions.Add(new System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true));
             var ca = caReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
             var rogueKey = new System.Security.Cryptography.ECDsaCng(256);
-            var rogueReq = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=SparkZip SelfTest Fix CA", rogueKey, System.Security.Cryptography.HashAlgorithmName.SHA256);
+            var rogueReq = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=SparkZip SelfTest Fix CA" /* same name on purpose */, rogueKey, System.Security.Cryptography.HashAlgorithmName.SHA256);
             rogueReq.CertificateExtensions.Add(new System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true));
             var rogue = rogueReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
             var caPublic = new System.Security.Cryptography.X509Certificates.X509Certificate2(ca.RawData);
@@ -440,6 +440,13 @@ namespace SparkZip
                     catch (System.Security.Cryptography.CryptographicException) { exportBlocked = true; }
                 }
                 Check("PC private key cannot be exported", exportBlocked);
+                using (var k = client.OpenKey())
+                {
+                    var issued = client.CurrentCert(k);
+                    var forged = new System.Security.Cryptography.X509Certificates.CertificateRequest(issued.SubjectName, k, System.Security.Cryptography.HashAlgorithmName.SHA256)
+                        .Create(rogue, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(1), new byte[] { 1, 2, 3 });
+                    Check("CA signature check: ours yes, same-named other CA no", FixClient.SignedBy(issued, caPublic) && !FixClient.SignedBy(forged, caPublic) && !client.Valid(forged, k));
+                }
 
                 // A tampered body no longer matches its signature.
                 using (var k = client.OpenKey())
@@ -502,13 +509,7 @@ namespace SparkZip
                 string app = h["X-Fix-App"], time = h["X-Fix-Time"], nonce = h["X-Fix-Nonce"];
                 if (app != "sparkzip" || nonce == null || nonce.Length != 32 || Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - long.Parse(time)) > 300) return false;
                 var cert = new System.Security.Cryptography.X509Certificates.X509Certificate2(Convert.FromBase64String(h["X-Fix-Cert"]));
-                using (var chain = new System.Security.Cryptography.X509Certificates.X509Chain())
-                {
-                    chain.ChainPolicy.RevocationMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck;
-                    chain.ChainPolicy.VerificationFlags = System.Security.Cryptography.X509Certificates.X509VerificationFlags.AllowUnknownCertificateAuthority;
-                    chain.ChainPolicy.ExtraStore.Add(ca);
-                    if (!chain.Build(cert) || chain.ChainElements.Count != 2 || chain.ChainElements[1].Certificate.Thumbprint != ca.Thumbprint) return false;
-                }
+                if (!FixClient.SignedBy(cert, ca) || DateTime.UtcNow > cert.NotAfter.ToUniversalTime()) return false;
                 if (!cert.Subject.Contains("O=" + app)) return false;
                 using (var pub = cert.GetECDsaPublicKey())
                     return pub.VerifyData(FixClient.SignedBytes(app, time, nonce, body), Convert.FromBase64String(h["X-Fix-Signature"]), System.Security.Cryptography.HashAlgorithmName.SHA256);

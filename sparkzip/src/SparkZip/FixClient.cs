@@ -152,17 +152,7 @@ namespace SparkZip
                     var a = pub.ExportParameters(false).Q; var b = key.ExportParameters(false).Q;
                     if (!a.X.SequenceEqual(b.X) || !a.Y.SequenceEqual(b.Y)) return false;
                 }
-                using (var chain = new X509Chain())
-                {
-                    chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-                    chain.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
-                    chain.ChainPolicy.ExtraStore.Add(_ca);
-                    chain.Build(c);
-                    // The chain must end at exactly our CA (signature checked by Windows); nothing else may be wrong.
-                    if (chain.ChainElements.Count != 2 || chain.ChainElements[1].Certificate.Thumbprint != _ca.Thumbprint) return false;
-                    foreach (X509ChainStatus s in chain.ChainStatus)
-                        if (s.Status != X509ChainStatusFlags.NoError && s.Status != X509ChainStatusFlags.UntrustedRoot) return false;
-                }
+                if (!SignedBy(c, _ca)) return false;
                 return true;
             }
             catch { return false; }
@@ -238,6 +228,62 @@ namespace SparkZip
             req.Headers["X-Fix-Nonce"] = nonce;
             req.Headers["X-Fix-Cert"] = Convert.ToBase64String(cert.RawData);
             req.Headers["X-Fix-Signature"] = Convert.ToBase64String(key.SignData(SignedBytes(App, time, nonce, body), HashAlgorithmName.SHA256));
+        }
+
+        // ---- Minimal DER reading, enough to check a certificate's signature ourselves ----
+
+        static void Tlv(byte[] b, ref int pos, out int start, out int len)
+        {
+            pos++; // tag
+            int l = b[pos++];
+            if (l >= 0x80) { int n = l & 0x7f; l = 0; for (int i = 0; i < n; i++) l = (l << 8) | b[pos++]; }
+            start = pos; len = l;
+        }
+
+        /// <summary>ECDSA-Sig-Value (DER SEQUENCE of two INTEGERs) to IEEE P1363 r||s.</summary>
+        static byte[] DerSigToP1363(byte[] der, int size)
+        {
+            int pos = 0, st, len;
+            Tlv(der, ref pos, out st, out len);
+            var outp = new byte[size * 2];
+            for (int k = 0; k < 2; k++)
+            {
+                Tlv(der, ref pos, out st, out len);
+                int skip = 0;
+                while (len - skip > size && der[st + skip] == 0) skip++;
+                if (len - skip > size) throw new CryptographicException("bad signature integer");
+                Buffer.BlockCopy(der, st + skip, outp, k * size + size - (len - skip), len - skip);
+                pos = st + len;
+            }
+            return outp;
+        }
+
+        /// <summary>
+        /// True when <paramref name="cert"/> names <paramref name="ca"/> as issuer and carries a valid
+        /// ECDSA-SHA256 signature from the CA's key. Done by hand so no Windows certificate cache is involved.
+        /// </summary>
+        public static bool SignedBy(X509Certificate2 cert, X509Certificate2 ca)
+        {
+            try
+            {
+                if (!cert.IssuerName.RawData.SequenceEqual(ca.SubjectName.RawData)) return false;
+                byte[] der = cert.RawData;
+                int pos = 0, st, len;
+                Tlv(der, ref pos, out st, out len);                 // Certificate
+                int tbsStart = pos;
+                Tlv(der, ref pos, out st, out len); pos = st + len;  // tbsCertificate
+                byte[] tbs = new byte[pos - tbsStart];
+                Buffer.BlockCopy(der, tbsStart, tbs, 0, tbs.Length);
+                Tlv(der, ref pos, out st, out len);                 // signatureAlgorithm
+                if (!der.Skip(st).Take(len).ToArray().Take(10).SequenceEqual(new byte[] { 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02 })) return false; // ecdsa-with-SHA256
+                pos = st + len;
+                Tlv(der, ref pos, out st, out len);                 // signatureValue BIT STRING
+                byte[] sig = new byte[len - 1];
+                Buffer.BlockCopy(der, st + 1, sig, 0, sig.Length);
+                using (var pub = ca.GetECDsaPublicKey())
+                    return pub != null && pub.VerifyData(tbs, DerSigToP1363(sig, 32), HashAlgorithmName.SHA256);
+            }
+            catch { return false; }
         }
     }
 }
