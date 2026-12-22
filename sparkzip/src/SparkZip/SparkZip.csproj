@@ -8,7 +8,7 @@
     <RootNamespace>SparkZip</RootNamespace>
     <ApplicationIcon>SparkZip.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.2.2</Version>
+    <Version>1.3.0</Version>
     <Product>SparkZip</Product>
     <Company>SparkZip</Company>
     <Copyright>SparkZip</Copyright>
@@ -22,8 +22,9 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Signing key for fix.sonic.pe.kr, passed in by the build machine: -p:FixKey=<base64>. Never committed. -->
-    <AssemblyMetadata Include="FixKey" Value="$(FixKey)" />
+    <!-- Public certificate of the spark-fix CA (base64 DER), passed in by the build machine: -p:FixCaCert=... or env FixCaCert.
+         Public, not a secret. Each PC makes its own private key at first use; no secret is built into the app. -->
+    <AssemblyMetadata Include="FixCaCert" Value="$(FixCaCert)" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Windows.Forms" />

@@ -203,79 +203,52 @@ namespace SparkZip
         public const string AppId = "sparkzip";
 
         /// <summary>
-        /// This app's signing key, injected at build time (dotnet build -p:FixKey=...) from a file on the
-        /// build machine. Never stored in the repository. Empty in builds without it: reports are kept, not sent.
+        /// Sends every pending report, signed with this PC's certificate (enrolling first if needed);
+        /// each one accepted is deleted. Returns how many were sent. Nothing is sent without a client.
         /// </summary>
-        public static string BuildKey
-        {
-            get
-            {
-                foreach (var a in typeof(Reporter).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false))
-                {
-                    var m = (System.Reflection.AssemblyMetadataAttribute)a;
-                    if (m.Key == "FixKey") return m.Value ?? "";
-                }
-                return "";
-            }
-        }
-
-        static string Hex(byte[] b) { return string.Concat(b.Select(x => x.ToString("x2"))); }
-
-        /// <summary>
-        /// Signature (contract v2): hex(HMAC-SHA256(key, app \n time \n nonce \n hex(SHA256(body)))),
-        /// key = base64-decoded app key.
-        /// </summary>
-        public static string Sign(string keyBase64, string app, string time, string nonce, byte[] body)
-        {
-            string bodyHash;
-            using (var sha = System.Security.Cryptography.SHA256.Create()) bodyHash = Hex(sha.ComputeHash(body));
-            using (var h = new System.Security.Cryptography.HMACSHA256(Convert.FromBase64String(keyBase64)))
-                return Hex(h.ComputeHash(Encoding.UTF8.GetBytes(app + "\n" + time + "\n" + nonce + "\n" + bodyHash)));
-        }
-
-        /// <summary>Sends every pending report, signed; each one accepted is deleted. Returns how many were sent.</summary>
-        public static int SendPending(string serverBase, string keyBase64, int timeoutMs = 6000)
+        public static int SendPending(string serverBase, FixClient client, string enrollUrl, int timeoutMs = 6000)
         {
             int sent = 0;
-            if (string.IsNullOrWhiteSpace(serverBase) || string.IsNullOrEmpty(keyBase64) || !Directory.Exists(OpLog.PendingDir)) return 0;
-            string url = serverBase.TrimEnd('/') + "/api/reports";
-            foreach (var f in Directory.GetFiles(OpLog.PendingDir, "*.json").OrderBy(x => x))
+            if (string.IsNullOrWhiteSpace(serverBase) || client == null || !Directory.Exists(OpLog.PendingDir)) return 0;
+            var files = Directory.GetFiles(OpLog.PendingDir, "*.json").OrderBy(x => x).ToList();
+            if (files.Count == 0) return 0;
+            using (var key = client.OpenKey())
             {
-                try
+                string err;
+                var cert = client.EnsureCert(key, enrollUrl, timeoutMs, out err);
+                if (cert == null) return 0;
+                string url = serverBase.TrimEnd('/') + "/api/reports";
+                foreach (var f in files)
                 {
-                    byte[] body = File.ReadAllBytes(f);
-                    var req = (HttpWebRequest)WebRequest.Create(url);
-                    req.Method = "POST";
-                    req.ContentType = "application/json; charset=utf-8";
-                    req.Timeout = timeoutMs;
-                    req.ReadWriteTimeout = timeoutMs;
-                    req.UserAgent = "SparkZip/" + Updater.CurrentText;
-                    req.ContentLength = body.Length;
-                    string time = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
-                    var nb = new byte[16];
-                    using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create()) rng.GetBytes(nb);
-                    string nonce = Hex(nb);
-                    req.Headers["X-Fix-App"] = AppId;
-                    req.Headers["X-Fix-Time"] = time;
-                    req.Headers["X-Fix-Nonce"] = nonce;
-                    req.Headers["X-Fix-Signature"] = Sign(keyBase64, AppId, time, nonce, body);
-                    using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
-                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    try
                     {
-                        int code = (int)resp.StatusCode;
-                        if (code >= 200 && code < 300) { File.Delete(f); sent++; }
+                        byte[] body = File.ReadAllBytes(f);
+                        var req = (HttpWebRequest)WebRequest.Create(url);
+                        req.Method = "POST";
+                        req.ContentType = "application/json; charset=utf-8";
+                        req.Timeout = timeoutMs;
+                        req.ReadWriteTimeout = timeoutMs;
+                        req.UserAgent = "SparkZip/" + Updater.CurrentText;
+                        req.ContentLength = body.Length;
+                        client.SignRequest(req, key, cert, body);
+                        using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+                        using (var resp = (HttpWebResponse)req.GetResponse())
+                        {
+                            int code = (int)resp.StatusCode;
+                            if (code >= 200 && code < 300) { File.Delete(f); sent++; }
+                        }
                     }
+                    catch (WebException ex)
+                    {
+                        var resp = ex.Response as HttpWebResponse;
+                        // 400 (bad report) / 413 (too big): the server will never take this one; drop it.
+                        // 401/403 (clock, revoked), 429 and 5xx: keep it and try again next start.
+                        if (resp != null && ((int)resp.StatusCode == 400 || (int)resp.StatusCode == 413))
+                        { try { File.Delete(f); } catch { } continue; }
+                        break;
+                    }
+                    catch { }
                 }
-                catch (WebException ex)
-                {
-                    var resp = ex.Response as HttpWebResponse;
-                    // 400 (bad report) / 413 (too big): the server will never take this one; drop it.
-                    // 401/403 (clock, key change), 429 and 5xx: keep it and try again next start.
-                    if (resp != null && ((int)resp.StatusCode == 400 || (int)resp.StatusCode == 413))
-                    { try { File.Delete(f); } catch { } continue; }
-                    break;
-                }
-                catch { }
             }
             return sent;
         }
@@ -289,7 +262,7 @@ namespace SparkZip
                 try
                 {
                     OpLog.CollectAbandoned();
-                    if (PendingCount > 0) SendPending(FixServer, BuildKey);
+                    if (PendingCount > 0) SendPending(FixServer, FixClient.ForApp(), FixClient.EnrollUrl);
                 }
                 catch { }
             }) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();

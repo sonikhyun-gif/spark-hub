@@ -6,6 +6,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -357,13 +358,29 @@ namespace SparkZip
             }
             Check("failed extract job reported", Pending().Length == 3 && Pending().Any(f => File.ReadAllText(f, Encoding.UTF8).Contains("\"operation\":\"x-smart\"")));
 
-            // Server unreachable: keep everything for next time.
-            string testKey = Convert.ToBase64String(Enumerable.Range(1, 32).Select(i => (byte)(i * 7)).ToArray());
-            Check("server down keeps reports", Reporter.SendPending("http://127.0.0.1:1", testKey, 2000) == 0 && Pending().Length == 3);
-            Check("no build key: nothing sent, kept", Reporter.SendPending("http://127.0.0.1:1", "", 2000) == 0 && Pending().Length == 3);
-            Check("fixed intake address", Reporter.FixServer == "https://fix.sonic.pe.kr");
+            // Per-PC certificates (contract v3): a throwaway test CA plays the spark-fix CA.
+            var caKey = new System.Security.Cryptography.ECDsaCng(256);
+            var caReq = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=SparkZip SelfTest Fix CA", caKey, System.Security.Cryptography.HashAlgorithmName.SHA256);
+            caReq.CertificateExtensions.Add(new System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true));
+            var ca = caReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+            var rogueKey = new System.Security.Cryptography.ECDsaCng(256);
+            var rogueReq = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=SparkZip SelfTest Fix CA", rogueKey, System.Security.Cryptography.HashAlgorithmName.SHA256);
+            rogueReq.CertificateExtensions.Add(new System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true));
+            var rogue = rogueReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+            var caPublic = new System.Security.Cryptography.X509Certificates.X509Certificate2(ca.RawData);
+            var client = new FixClient("sparkzip", Path.Combine(dir, "fix-state"), "SparkZip.Fix.SelfTest", caPublic);
+            client.Reset();
 
-            // Fake error server.
+            // Server unreachable: keep everything for next time.
+            Check("server down keeps reports", Reporter.SendPending("http://127.0.0.1:1", client, "http://127.0.0.1:1/api/fix/enroll", 2000) == 0 && Pending().Length == 3);
+            Check("no CA in build: nothing sent, kept", Reporter.SendPending("http://127.0.0.1:1", null, "http://127.0.0.1:1/api/fix/enroll", 2000) == 0 && Pending().Length == 3);
+            Check("fixed intake and enrol addresses", Reporter.FixServer == "https://fix.sonic.pe.kr" && FixClient.EnrollUrl == "https://update.sonic.pe.kr/api/fix/enroll");
+            Check("this build has no secret key", !typeof(Reporter).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+                .Cast<System.Reflection.AssemblyMetadataAttribute>().Any(m => m.Key == "FixKey"));
+
+            // Fake enrol + intake server. Mode: "rogue" issues from another CA, "revoked" answers 403 to reports.
+            string mode = "rogue";
+            int enrolls = 0;
             var got = new List<string>();
             int port = 19000 + new Random().Next(1000);
             var http = new System.Net.HttpListener();
@@ -378,13 +395,21 @@ namespace SparkZip
                         var c = http.GetContext();
                         byte[] raw;
                         using (var ms = new MemoryStream()) { c.Request.InputStream.CopyTo(ms); raw = ms.ToArray(); }
-                        string app = c.Request.Headers["X-Fix-App"], time = c.Request.Headers["X-Fix-Time"], nonce = c.Request.Headers["X-Fix-Nonce"], sig = c.Request.Headers["X-Fix-Signature"];
-                        bool valid = app == "sparkzip" && time != null && nonce != null && nonce.Length == 32 && sig != null
-                            && Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - long.Parse(time)) <= 300
-                            && sig == Reporter.Sign(testKey, app, time, nonce, raw);
-                        lock (got) got.Add(c.Request.HttpMethod + " " + c.Request.Url.AbsolutePath + (valid ? " SIGNED " : " BAD ") + Encoding.UTF8.GetString(raw));
-                        var b = Encoding.UTF8.GetBytes(valid ? "{\"ok\":true}" : "{\"ok\":false}");
-                        c.Response.StatusCode = valid ? 201 : 401;
+                        int status; string answer;
+                        try
+                        {
+                            if (c.Request.Url.AbsolutePath == "/api/fix/enroll") { Interlocked.Increment(ref enrolls); answer = FakeEnroll(Encoding.UTF8.GetString(raw), mode == "rogue" ? rogue : ca, out status); }
+                            else
+                            {
+                                bool valid = FakeVerify(c.Request.Headers, raw, caPublic);
+                                status = !valid ? 401 : mode == "revoked" ? 403 : 201;
+                                answer = "{}";
+                                lock (got) got.Add(c.Request.HttpMethod + " " + c.Request.Url.AbsolutePath + (valid ? " SIGNED " : " BAD ") + Encoding.UTF8.GetString(raw));
+                            }
+                        }
+                        catch (Exception ex) { status = 500; answer = Reporter.Json(ex.ToString()); }
+                        var b = Encoding.UTF8.GetBytes(answer);
+                        c.Response.StatusCode = status;
                         c.Response.OutputStream.Write(b, 0, b.Length);
                         c.Response.Close();
                     }
@@ -392,16 +417,103 @@ namespace SparkZip
                 catch { }
             }) { IsBackground = true };
             th.Start();
+            string srv = "http://localhost:" + port, enroll = srv + "/api/fix/enroll";
             try
             {
-                int sent0 = Reporter.SendPending("http://localhost:" + port, Convert.ToBase64String(new byte[32]));
-                Check("wrong key rejected (401) and reports kept", sent0 == 0 && Pending().Length == 3, "sent=" + sent0);
-                got.Clear();
-                int sent = Reporter.SendPending("http://localhost:" + port, testKey);
+                int sent0 = Reporter.SendPending(srv, client, enroll);
+                Check("certificate from another CA refused, reports kept", sent0 == 0 && Pending().Length == 3 && enrolls == 1 && got.Count == 0, "sent=" + sent0 + " enrolls=" + enrolls);
+
+                mode = "revoked";
+                sent0 = Reporter.SendPending(srv, client, enroll);
+                Check("enrolled; revoked (403) keeps reports", sent0 == 0 && Pending().Length == 3 && enrolls == 2 && got.Count == 1 && got[0].StartsWith("POST /api/reports SIGNED"), "sent=" + sent0 + " enrolls=" + enrolls + " got=" + got.Count);
+
+                mode = "ok"; got.Clear();
+                int sent = Reporter.SendPending(srv, client, enroll);
                 Check("reports sent and deleted", sent == 3 && Pending().Length == 0 && got.Count == 3, "sent=" + sent + " left=" + Pending().Length);
-                Check("POST /api/reports with JSON", got.All(g => g.StartsWith("POST /api/reports SIGNED {")) && got.Any(g => g.Contains("\"kind\":\"crash\"")), string.Join(" || ", got.Select(g => g.Substring(0, Math.Min(120, g.Length)))));
+                Check("POST /api/reports signed with PC certificate", got.All(g => g.StartsWith("POST /api/reports SIGNED {")) && got.Any(g => g.Contains("\"kind\":\"crash\"")), string.Join(" || ", got.Select(g => g.Substring(0, Math.Min(120, g.Length)))));
+                Check("certificate reused, no new enrolment", enrolls == 2, "enrolls=" + enrolls);
+
+                bool exportBlocked;
+                using (var k = client.OpenKey())
+                {
+                    try { k.Key.Export(System.Security.Cryptography.CngKeyBlobFormat.EccPrivateBlob); exportBlocked = false; }
+                    catch (System.Security.Cryptography.CryptographicException) { exportBlocked = true; }
+                }
+                Check("PC private key cannot be exported", exportBlocked);
+
+                // A tampered body no longer matches its signature.
+                using (var k = client.OpenKey())
+                {
+                    var cert = client.CurrentCert(k);
+                    var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(srv + "/api/reports");
+                    var body = Encoding.UTF8.GetBytes("{\"app\":\"sparkzip\"}");
+                    client.SignRequest(req, k, cert, body);
+                    var h = new System.Collections.Specialized.NameValueCollection(req.Headers);
+                    Check("signature checks out", cert != null && FakeVerify(h, body, caPublic));
+                    Check("tampered body fails", !FakeVerify(h, Encoding.UTF8.GetBytes("{\"app\":\"sparkzip\",\"x\":1}"), caPublic));
+                }
             }
-            finally { http.Stop(); }
+            finally { http.Stop(); client.Reset(); }
+        }
+
+        // ---- Fake spark-fix server pieces (test only) ----
+
+        static void Tlv(byte[] b, ref int pos, out int start, out int len)
+        {
+            pos++; // tag
+            int l = b[pos++];
+            if (l >= 0x80) { int n = l & 0x7f; l = 0; for (int i = 0; i < n; i++) l = (l << 8) | b[pos++]; }
+            start = pos; len = l;
+        }
+
+        static string FakeEnroll(string json, System.Security.Cryptography.X509Certificates.X509Certificate2 issuer, out int status)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(json, "\"csr\":\"((?:[^\"\\\\]|\\\\.)*)\"");
+            string pem = System.Text.RegularExpressions.Regex.Unescape(m.Groups[1].Value);
+            var der = Convert.FromBase64String(System.Text.RegularExpressions.Regex.Replace(pem.Replace("-----BEGIN CERTIFICATE REQUEST-----", "").Replace("-----END CERTIFICATE REQUEST-----", ""), @"\s", ""));
+            int pos = 0, st, len;
+            Tlv(der, ref pos, out st, out len);            // CSR
+            Tlv(der, ref pos, out st, out len);            // CertificationRequestInfo
+            Tlv(der, ref pos, out st, out len); pos = st + len; // version
+            int subjStart = pos;
+            Tlv(der, ref pos, out st, out len); pos = st + len; // subject
+            var subject = new System.Security.Cryptography.X509Certificates.X500DistinguishedName(der.Skip(subjStart).Take(pos - subjStart).ToArray());
+            Tlv(der, ref pos, out st, out len);            // SubjectPublicKeyInfo
+            Tlv(der, ref pos, out st, out len); pos = st + len; // algorithm
+            Tlv(der, ref pos, out st, out len);            // BIT STRING: 00 04 X Y
+            var point = der.Skip(st + 2).Take(64).ToArray();
+            if (!subject.Name.Contains("O=sparkzip") || der[st + 1] != 4) { status = 400; return "{}"; }
+            var pub = System.Security.Cryptography.ECDsa.Create(new System.Security.Cryptography.ECParameters
+            {
+                Curve = System.Security.Cryptography.ECCurve.NamedCurves.nistP256,
+                Q = new System.Security.Cryptography.ECPoint { X = point.Take(32).ToArray(), Y = point.Skip(32).ToArray() },
+            });
+            var req = new System.Security.Cryptography.X509Certificates.CertificateRequest(subject, pub, System.Security.Cryptography.HashAlgorithmName.SHA256);
+            var serial = new byte[8]; new Random().NextBytes(serial); serial[0] &= 0x7f;
+            var cert = req.Create(issuer, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(1), serial);
+            status = 201;
+            return "{\"cert\":" + Reporter.Json(FixClient.Pem("CERTIFICATE", cert.RawData)) + ",\"serial\":\"" + FixClient.Hex(serial) + "\"}";
+        }
+
+        static bool FakeVerify(System.Collections.Specialized.NameValueCollection h, byte[] body, System.Security.Cryptography.X509Certificates.X509Certificate2 ca)
+        {
+            try
+            {
+                string app = h["X-Fix-App"], time = h["X-Fix-Time"], nonce = h["X-Fix-Nonce"];
+                if (app != "sparkzip" || nonce == null || nonce.Length != 32 || Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - long.Parse(time)) > 300) return false;
+                var cert = new System.Security.Cryptography.X509Certificates.X509Certificate2(Convert.FromBase64String(h["X-Fix-Cert"]));
+                using (var chain = new System.Security.Cryptography.X509Certificates.X509Chain())
+                {
+                    chain.ChainPolicy.RevocationMode = System.Security.Cryptography.X509Certificates.X509RevocationMode.NoCheck;
+                    chain.ChainPolicy.VerificationFlags = System.Security.Cryptography.X509Certificates.X509VerificationFlags.AllowUnknownCertificateAuthority;
+                    chain.ChainPolicy.ExtraStore.Add(ca);
+                    if (!chain.Build(cert) || chain.ChainElements.Count != 2 || chain.ChainElements[1].Certificate.Thumbprint != ca.Thumbprint) return false;
+                }
+                if (!cert.Subject.Contains("O=" + app)) return false;
+                using (var pub = cert.GetECDsaPublicKey())
+                    return pub.VerifyData(FixClient.SignedBytes(app, time, nonce, body), Convert.FromBase64String(h["X-Fix-Signature"]), System.Security.Cryptography.HashAlgorithmName.SHA256);
+            }
+            catch { return false; }
         }
 
         static void UpdateTest(string dir, string exe)
