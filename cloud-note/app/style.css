@@ -402,3 +402,43 @@ fieldset{border-radius:16px}
   #wrap{margin:0 auto;border-radius:20px 20px 0 0;border-bottom:0}
   .pop:not(.menu){max-height:calc(100% - 200px)}
 }
+
+/* ---------- 녹음, 딸린 노트(전사·회의록) ---------- */
+body{display:flex;flex-direction:column}
+#app{flex:1;min-height:0;height:auto}
+.rec-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--new);flex:none}
+#rec-bar{display:flex;align-items:center;gap:10px;padding:calc(6px + env(safe-area-inset-top)) 12px 6px;background:var(--on);color:var(--on-ink);font-size:14px;flex:none}
+#rec-bar[hidden]{display:none}
+#rec-bar .rec-dot{animation:rec-blink 1.4s infinite}
+#rec-bar.quiet .rec-dot{background:var(--mute);animation:none}
+@keyframes rec-blink{50%{opacity:.25}}
+#rec-time{font-variant-numeric:tabular-nums;font-weight:700}
+#rec-live{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left;opacity:.85}
+#rec-bar button{flex:none;border:0;border-radius:16px;height:32px;padding:0 12px;font:inherit;font-size:13px;background:rgba(127,127,127,.3);color:inherit}
+#rec-bar #rec-stop{background:var(--new);color:#fff;font-weight:700}
+#btn-rec,#btn-rec:hover{display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 14px;border:0;border-radius:20px;background:var(--soft);color:var(--ink);font-weight:700;flex:none}
+#btn-rec[hidden]{display:none}
+#btn-rec:disabled{opacity:.5}
+#subs{gap:8px;overflow-x:auto;padding-top:6px;padding-bottom:8px;font-size:13px}
+#subs[hidden]{display:none}
+#subs::before{content:"딸린 노트";color:var(--mute);flex:none}
+#subs button{flex:none;display:inline-flex;align-items:center;gap:6px;border:0;border-radius:16px;height:32px;padding:0 12px;background:var(--soft);color:var(--ink);font:inherit}
+#subs button.on{background:var(--sel);color:var(--acc);font-weight:700}
+#sub-panel{flex:none;height:42%;min-height:180px;display:flex;flex-direction:column;border-top:1px solid var(--line);background:var(--panel)}
+#sub-panel[hidden]{display:none}
+.sub-head{display:flex;align-items:center;gap:6px;padding:8px 10px 6px 16px;flex-wrap:wrap}
+.sub-head strong{font-size:15px}
+.sub-head button:not(.icon){border:0;border-radius:16px;height:32px;padding:0 12px;background:var(--soft);color:var(--ink);font:inherit;font-size:13px}
+.sub-head button.danger{color:var(--danger)}
+.sub-head button[hidden]{display:none}
+#sub-audio{width:calc(100% - 32px);margin:0 16px 6px;height:36px;flex:none}
+#sub-audio[hidden]{display:none}
+#sub-text{flex:1;min-height:0;overflow:auto;padding:4px 16px 12px;font-size:15px;line-height:1.6;outline:0;word-break:break-word;overflow-wrap:anywhere}
+#sub-text:empty::before{content:attr(data-empty);color:var(--mute)}
+#sub-text h2{font-size:17px;margin:.6em 0 .2em}
+#sub-text ul{margin:.2em 0;padding-left:1.4em}
+#sub-partial{flex:none;padding:0 16px 10px;color:var(--mute);font-size:15px}
+#sub-partial[hidden]{display:none}
+@media print{#rec-bar,#subs,#sub-panel{display:none!important}}
+/* 폰에서는 아래에 떠 있는 도구 막대가 글을 가리지 않게 띄운다 */
+@media (max-width:720px){#sub-panel{padding-bottom:76px}}

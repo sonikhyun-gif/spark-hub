@@ -9,6 +9,12 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="rec-bar" hidden>
+  <i class="rec-dot"></i><span id="rec-time">00:00</span>
+  <span id="rec-live"></span>
+  <button id="rec-open" type="button">전사 보기</button>
+  <button id="rec-stop" type="button">녹음 끝내기</button>
+</div>
 <div id="app">
   <nav id="rail" aria-label="보기">
     <div class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="m14 7 3 3"/></svg></div>
@@ -73,8 +79,11 @@
           <button data-mode="text">글자</button>
           <button data-mode="draw">손글씨</button>
         </div>
+        <span class="grow"></span>
+        <button id="btn-rec" type="button" title="녹음하면서 받아쓰기. 받아쓴 글은 이 노트에 딸린 전사 노트에 적힙니다." hidden><i class="rec-dot"></i>녹음</button>
         <button id="btn-ai" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l1.8 5.2L19 11l-5.2 1.8L12 18l-1.8-5.2L5 11l5.2-1.8z"/></svg>AI 도우미</button>
       </div>
+      <div id="subs" class="bar" hidden></div>
       <div class="bar tools">
         <div id="text-tools" class="group">
           <button data-cmd="bold" title="굵게"><b>가</b></button>
@@ -175,6 +184,19 @@
       <div id="scroll">
         <div id="ink"></div>
         <div id="wrap"><div id="paper"><div id="pages"></div><div id="text" contenteditable="true" spellcheck="false"></div></div></div>
+      </div>
+      <div id="sub-panel" hidden>
+        <div class="sub-head">
+          <strong id="sub-title"></strong>
+          <span class="grow"></span>
+          <button id="sub-minutes" type="button" hidden>회의록 만들기</button>
+          <button id="sub-share" type="button" hidden>녹음 파일 보내기</button>
+          <button id="sub-del" type="button" class="danger">삭제</button>
+          <button id="sub-close" type="button" class="icon" aria-label="닫기">✕</button>
+        </div>
+        <audio id="sub-audio" controls preload="metadata" hidden></audio>
+        <div id="sub-text" contenteditable="true" spellcheck="false"></div>
+        <div id="sub-partial" hidden></div>
       </div>
       <div id="zoompad" hidden>
         <div class="zp-bar">

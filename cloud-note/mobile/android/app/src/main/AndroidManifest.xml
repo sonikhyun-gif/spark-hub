@@ -24,6 +24,12 @@
 
         </activity>
 
+        <!-- 녹음: 화면이 꺼지거나 전화가 와도 이어지도록 마이크용 포그라운드 서비스로 돌린다. -->
+        <service
+            android:name=".RecorderService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -40,4 +46,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 앱이 받은 새 버전을 설치하려면 필요하다. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 녹음과 받아쓰기 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 </manifest>

@@ -1,0 +1,172 @@
+package com.sparkhub.cloudnote
+
+import android.Manifest
+import android.content.Intent
+import android.view.WindowManager
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.getcapacitor.JSArray
+import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+
+/**
+ * 녹음과 받아쓰기. 실제 일은 RecorderService 가 하고, 화면은 poll 로 상태와 새로 받아쓴 문장을 읽어 간다.
+ * 끝난 녹음의 문장은 곁 파일(<id>.jsonl)에 남아 있다가, 화면이 노트에 옮겨 적고 ack 하면 지운다.
+ */
+@CapacitorPlugin(
+    name = "Recorder",
+    permissions = [
+        Permission(alias = "mic", strings = [Manifest.permission.RECORD_AUDIO]),
+        Permission(alias = "notify", strings = ["android.permission.POST_NOTIFICATIONS"]),
+    ],
+)
+class RecorderPlugin : Plugin() {
+    private val pool = Executors.newSingleThreadExecutor()
+
+    private fun keepScreen(on: Boolean) {
+        activity?.runOnUiThread {
+            if (on) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    /** { id, noteId, subId, lang } 녹음을 시작한다. 마이크 권한이 없으면 먼저 묻는다. */
+    @PluginMethod
+    fun start(call: PluginCall) {
+        if (getPermissionState("mic") != PermissionState.GRANTED) {
+            requestPermissionForAliases(arrayOf("mic", "notify"), call, "permDone")
+            return
+        }
+        go(call)
+    }
+
+    @PermissionCallback
+    private fun permDone(call: PluginCall) {
+        if (getPermissionState("mic") == PermissionState.GRANTED) go(call)
+        else call.reject("마이크 권한이 없어 녹음할 수 없습니다. 휴대폰 설정의 앱 권한에서 마이크를 허용해 주세요.")
+    }
+
+    private fun go(call: PluginCall) {
+        if (RecorderService.session?.running == true) { call.reject("이미 녹음 중입니다."); return }
+        val id = call.getString("id") ?: run { call.reject("id 가 없습니다."); return }
+        val i = Intent(context, RecorderService::class.java).setAction(RecorderService.ACTION_START)
+            .putExtra("id", id).putExtra("noteId", call.getString("noteId", ""))
+            .putExtra("subId", call.getString("subId", "")).putExtra("lang", call.getString("lang", "ko-KR"))
+        try {
+            ContextCompat.startForegroundService(context, i)
+        } catch (e: Exception) {
+            call.reject("녹음을 시작하지 못했습니다: " + (e.message ?: e.javaClass.simpleName)); return
+        }
+        keepScreen(true)   // 받아쓰기는 앱이 화면에 있을 때 가장 잘 된다. 녹음하는 동안에는 화면이 저절로 꺼지지 않게 한다.
+        call.resolve()
+    }
+
+    /** { from } -> { running, id, noteId, subId, ms, silenced, engine, note, error, partial, segs:[{t,x}] } (segs 는 from 번째부터) */
+    @PluginMethod
+    fun poll(call: PluginCall) {
+        val s = RecorderService.session
+        val o = JSObject()
+        if (s == null || !s.running) {
+            keepScreen(false)
+            call.resolve(o.put("running", false).put("error", s?.error ?: ""))
+            return
+        }
+        val from = call.getInt("from", 0) ?: 0
+        val all = s.segs.toList()
+        val arr = JSArray()
+        for (k in from until all.size) arr.put(JSObject().put("t", all[k].t).put("x", all[k].x))
+        call.resolve(o.put("running", true).put("id", s.id).put("noteId", s.noteId).put("subId", s.subId)
+            .put("ms", s.elapsed()).put("silenced", s.silenced).put("engine", s.engine).put("note", s.note)
+            .put("error", s.error).put("partial", s.partial).put("segs", arr))
+    }
+
+    /** 녹음을 끝낸다. 마지막 말까지 글자로 옮기고 파일을 닫은 뒤 돌아온다. 결과는 pending 으로 받는다. */
+    @PluginMethod
+    fun stop(call: PluginCall) {
+        val s = RecorderService.session
+        if (s == null) { call.resolve(); return }
+        context.startService(Intent(context, RecorderService::class.java).setAction(RecorderService.ACTION_STOP))
+        pool.execute {
+            s.done.await(15, TimeUnit.SECONDS)
+            keepScreen(false)
+            call.resolve()
+        }
+    }
+
+    /** 끝났지만 아직 노트에 옮겨 적지 않은 녹음들. -> { list:[{ id, noteId, subId, at, ms, segs:[{t,x}] }] } */
+    @PluginMethod
+    fun pending(call: PluginCall) {
+        pool.execute {
+            val live = RecorderService.session?.takeIf { it.running }?.id
+            val list = JSArray()
+            for (f in RecorderService.dir(context).listFiles { x -> x.name.endsWith(".jsonl") }.orEmpty().sortedBy { it.name }) {
+                val id = f.name.removeSuffix(".jsonl")
+                if (id == live) continue
+                val o = JSObject().put("id", id)
+                val segs = JSArray()
+                var ms = 0L
+                try {
+                    f.forEachLine { line ->
+                        val j = try { JSONObject(line) } catch (e: Exception) { return@forEachLine }   // 쓰다가 끊긴 마지막 줄
+                        when {
+                            j.has("noteId") -> o.put("noteId", j.optString("noteId")).put("subId", j.optString("subId")).put("at", j.optLong("at"))
+                            j.has("x") -> { segs.put(JSObject().put("t", j.optLong("t")).put("x", j.optString("x"))); ms = maxOf(ms, j.optLong("t")) }
+                            j.has("end") -> ms = maxOf(ms, j.optLong("end"))
+                        }
+                    }
+                } catch (e: Exception) { /* 읽을 수 있는 데까지만 */ }
+                list.put(o.put("ms", ms).put("segs", segs))
+            }
+            call.resolve(JSObject().put("list", list))
+        }
+    }
+
+    /** { id } 노트에 옮겨 적은 녹음의 곁 파일을 지운다. 소리 파일은 남는다. */
+    @PluginMethod
+    fun ack(call: PluginCall) {
+        val id = call.getString("id", "") ?: ""
+        if (id.matches(Regex("[a-z0-9]+"))) File(RecorderService.dir(context), "$id.jsonl").delete()
+        call.resolve()
+    }
+
+    private fun audio(call: PluginCall): File? {
+        val id = call.getString("id", "") ?: ""
+        return if (id.matches(Regex("[a-z0-9]+"))) RecorderService.audioFile(context, id) else null
+    }
+
+    /** { id } -> { exists, path, size } 이 기기에 있는 녹음 파일 */
+    @PluginMethod
+    fun file(call: PluginCall) {
+        val f = audio(call)
+        call.resolve(JSObject().put("exists", f != null).put("path", f?.path ?: "").put("size", f?.length() ?: 0))
+    }
+
+    /** { id, title } 녹음 파일을 다른 앱으로 보낸다(내 파일에 저장, 메신저 등). */
+    @PluginMethod
+    fun share(call: PluginCall) {
+        val f = audio(call) ?: run { call.reject("이 기기에 녹음 파일이 없습니다."); return }
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", f)
+        val send = Intent(Intent.ACTION_SEND).setType(if (f.name.endsWith(".m4a")) "audio/mp4" else "audio/aac")
+            .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, call.getString("title", "녹음"))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        activity.startActivity(Intent.createChooser(send, "녹음 파일 보내기"))
+        call.resolve()
+    }
+
+    /** { id } 녹음 파일을 지운다. */
+    @PluginMethod
+    fun remove(call: PluginCall) {
+        audio(call)?.delete()
+        call.resolve()
+    }
+}

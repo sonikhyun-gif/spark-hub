@@ -97,7 +97,7 @@ async function run() {
     if (s.notion?.auto && s.notion.token && s.notion.parent) {
       for (const u of ups) {
         const n = u.note;
-        if (n.deleted || n.trashed || n.locked || n.notion?.at === n.updatedAt) continue;
+        if (n.deleted || n.trashed || n.locked || n.parent || n.notion?.at === n.updatedAt) continue;   // 딸린 노트(전사·회의록)는 따로 보내지 않는다
         try { await sendToNotion(n.id); changed.push(n.id); } catch (e) { notionErr = e.message; }
       }
     }
