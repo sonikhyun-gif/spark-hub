@@ -1,6 +1,5 @@
 // 동기화: 노트 하나가 클라우드의 파일 하나(<id>.json). 삭제도 "삭제됨" 표시를 남겨 다른 기기에 전한다.
-import { allNotes, allMeta, getNote, getMeta, putMeta, putNoteRaw, saveLocal, newId, loadSettings, allFileIds, getFile, putFile } from './store.js';
-import { fileIds } from './files.js';
+import { allMeta, allSummaries, getNote, getMeta, putMeta, putNoteRaw, saveLocal, newId, loadSettings, allFileIds, getFile, putFile } from './store.js';
 import { backend } from './cloud.js';
 import { sendToNotion } from './notion.js';
 
@@ -64,10 +63,12 @@ async function run() {
 
     // 2) 이 기기에서 바뀐 것 올리기
     const refs = new Map(remote.map(f => [f.name, f.ref]));
-    const notes = await allNotes(), ups = [];
-    for (const n of notes) {
-      const m = await getMeta(n.id);
-      if (m.lc !== m.slc) ups.push({ note: n, m, lc: m.lc, name: n.id + '.json', text: JSON.stringify(n), ref: m.ref || refs.get(n.id + '.json') || null });
+    // 바뀐 노트만 읽는다 (변경 횟수는 작은 표에 따로 있어, 노트 전체를 읽지 않고도 안다).
+    const ups = [];
+    for (const m of await allMeta()) {
+      if (m.lc === m.slc) continue;
+      const n = await getNote(m.id);
+      if (n) ups.push({ note: n, m, lc: m.lc, name: n.id + '.json', text: JSON.stringify(n), ref: m.ref || refs.get(n.id + '.json') || null });
     }
     const res = await be.putMany(ups);
     for (let i = 0; i < ups.length; i++) {
@@ -78,7 +79,7 @@ async function run() {
 
     // 2-1) 첨부(사진·PDF 쪽·파일): 한 번 올리면 바뀌지 않으므로, 없는 쪽에만 채운다.
     const need = new Set();
-    for (const n of await allNotes()) if (!n.deleted) for (const id of fileIds(n)) need.add(id);
+    for (const n of allSummaries()) if (!n.deleted) for (const id of n.files) need.add(id);
     const have = new Set(await allFileIds());
     const far = new Map(listing.filter(f => /^f-[a-z0-9]+\.dat$/.test(f.name)).map(f => [f.name.slice(2, -4), f]));
     let gotFiles = false;

@@ -22,6 +22,7 @@ const DEFAULTS = {
 const CFG_KEY = 'cloudnote-tools2';
 const PALM_SIZE = 50;   // 이보다 넓게 닿은 터치는 손바닥으로 본다 (CSS px)
 const PEN_GUARD = 700;  // 펜이 떨어진 뒤 이 시간(ms) 동안은 터치를 무시한다
+const MAX_BASE_PX = 12e6;   // 확정 필기 캔버스의 최대 크기(픽셀 수). 이 안에서 스크롤 여유분을 잡는다.
 
 // 획의 i번째 점에서의 굵기. 필압(0~1)과 도구에 따라 달라진다.
 function widthAt(s, i) {
@@ -103,25 +104,27 @@ export function drawStroke(ctx, s) {
   const x0 = Math.max(0, Math.floor(b[0] * m.a + m.e) - 2), y0 = Math.max(0, Math.floor(b[1] * m.d + m.f) - 2);
   const x1 = Math.min(c.width, Math.ceil(b[2] * m.a + m.e) + 2), y1 = Math.min(c.height, Math.ceil(b[3] * m.d + m.f) + 2);
   if (x1 <= x0 || y1 <= y0) return;
+  // 임시 캔버스는 화면 전체가 아니라 이 획이 차지하는 만큼만 쓴다 (모자라면 256px 단위로 키운다).
+  const w = x1 - x0, h = y1 - y0;
   scratch ||= document.createElement('canvas');
-  if (scratch.width < c.width || scratch.height < c.height) { scratch.width = Math.max(scratch.width, c.width); scratch.height = Math.max(scratch.height, c.height); }
+  if (scratch.width < w || scratch.height < h) { scratch.width = Math.max(scratch.width, Math.ceil(w / 256) * 256); scratch.height = Math.max(scratch.height, Math.ceil(h / 256) * 256); }
   const sx = scratch.getContext('2d');
-  sx.setTransform(1, 0, 0, 1, 0, 0); sx.clearRect(x0, y0, x1 - x0, y1 - y0);
-  sx.setTransform(m);
+  sx.setTransform(1, 0, 0, 1, 0, 0); sx.clearRect(0, 0, w, h);
+  sx.setTransform(m.a, 0, 0, m.d, m.e - x0, m.f - y0);
   if (soft) { sx.shadowColor = s.c; sx.shadowBlur = s.w * 0.45 * m.a; }
   paint(sx, s);
   sx.shadowBlur = 0; sx.shadowColor = 'transparent';
   if (g) {
     // 결 무늬는 종이에 붙어 있어야 하므로 종이 좌표에 맞춰 깎아 낸다.
     const pat = grain(sx);
-    pat.setTransform(new DOMMatrix([m.a / 2, 0, 0, m.d / 2, m.e, m.f]));
+    pat.setTransform(new DOMMatrix([m.a / 2, 0, 0, m.d / 2, m.e - x0, m.f - y0]));
     sx.setTransform(1, 0, 0, 1, 0, 0);
     sx.globalCompositeOperation = 'destination-out'; sx.globalAlpha = g; sx.fillStyle = pat;
-    sx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    sx.fillRect(0, 0, w, h);
     sx.globalCompositeOperation = 'source-over'; sx.globalAlpha = 1;
   }
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = a;
-  ctx.drawImage(scratch, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+  ctx.drawImage(scratch, 0, 0, w, h, x0, y0, w, h);
   ctx.restore();
 }
 
@@ -251,7 +254,10 @@ export class Ink {
     Object.assign(this, { scroll, wrap, host, onChange, onPen, onSelect });
     this.sel = []; this.drag = null; this.picking = null;
     this.layer = 0; this.hiddenLayers = new Set(); this.snap = false; this.laser = null; this.zoomRect = null;
-    this.base = host.appendChild(document.createElement('canvas'));
+    // base 는 화면보다 크게 그려 두므로, 화면 크기 상자 안에 넣어 넘치는 부분이 스크롤 범위를 늘리지 않게 한다.
+    this.clip = host.appendChild(document.createElement('div'));
+    this.clip.style.cssText = 'position:absolute;top:0;left:0;overflow:hidden;pointer-events:none';
+    this.base = this.clip.appendChild(document.createElement('canvas'));
     this.live = host.appendChild(document.createElement('canvas'));
     this.strokes = []; this.undoStack = []; this.redoStack = [];
     this.scale = 1; this.tool = 'pen'; this.fingerDraw = true; this.penSeen = false;
@@ -266,7 +272,8 @@ export class Ink {
     c.addEventListener('pointercancel', e => this.up(e, true));
     c.addEventListener('wheel', e => { scroll.scrollTop += e.deltaY; scroll.scrollLeft += e.deltaX; }, { passive: true });
     c.addEventListener('contextmenu', e => e.preventDefault());
-    scroll.addEventListener('scroll', () => this.redraw(), { passive: true });
+    scroll.addEventListener('scroll', () => this.scrolled(), { passive: true });
+    this.pad = 0; this.at = null;
   }
   saveCfg() { localStorage.setItem(CFG_KEY, JSON.stringify(this.cfg)); }
   load(strokes) { this.strokes = strokes; this.undoStack = []; this.redoStack = []; this.cur = null; this.drag = null; this.setSel([]); this.redraw(); }
@@ -284,18 +291,41 @@ export class Ink {
   resize(scale) {
     this.scale = scale;
     const dpr = window.devicePixelRatio || 1, w = this.scroll.clientWidth, h = this.scroll.clientHeight;
+    // 확정된 필기(base)는 화면 위아래로 여유분(pad)을 두고 그려 둔다. 조금 스크롤할 때는 다시 그리지 않고 옮기기만 한다.
+    // 여유분은 화면 높이의 절반까지, 캔버스가 너무 커지지 않는 만큼만 둔다.
+    this.pad = Math.max(0, Math.min(Math.round(h / 2), Math.floor((MAX_BASE_PX / Math.max(1, w * dpr * dpr) - h) / 2)));
     for (const c of [this.base, this.live]) {
-      c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
-      c.style.width = w + 'px'; c.style.height = h + 'px';
+      const ch = c === this.base ? h + this.pad * 2 : h;
+      c.width = Math.round(w * dpr); c.height = Math.round(ch * dpr);
+      c.style.width = w + 'px'; c.style.height = ch + 'px';
     }
+    this.base.style.top = -this.pad + 'px';
+    this.clip.style.width = w + 'px'; this.clip.style.height = h + 'px';
     this.draw();
   }
   // 종이 좌표 -> 캔버스 픽셀 변환을 건다.
-  prep(ctx) {
+  prep(ctx, pad = 0) {
     const dpr = window.devicePixelRatio || 1, k = dpr * this.scale;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    ctx.setTransform(k, 0, 0, k, dpr * (this.wrap.offsetLeft - this.scroll.scrollLeft), dpr * (this.wrap.offsetTop - this.scroll.scrollTop));
+    ctx.setTransform(k, 0, 0, k, dpr * (this.wrap.offsetLeft - this.scroll.scrollLeft), dpr * (this.wrap.offsetTop - this.scroll.scrollTop + pad));
+  }
+  // base 를 그릴 때의 자리. 이것이 그대로면 다시 그릴 필요가 없다.
+  place() { return { x: this.wrap.offsetLeft - this.scroll.scrollLeft, y: this.wrap.offsetTop, top: this.scroll.scrollTop, k: this.scale }; }
+  // 스크롤: 여유분 안에서는 그려 둔 그림을 옮기기만 하고, 벗어나면 다시 그린다.
+  scrolled() {
+    const a = this.at, p = this.place();
+    if (a && p.x === a.x && p.y === a.y && p.k === a.k && Math.abs(p.top - a.top) <= this.pad) {
+      const dpr = window.devicePixelRatio || 1;
+      this.base.style.transform = p.top === a.top ? '' : `translateY(${Math.round((a.top - p.top) * dpr) / dpr}px)`;
+      if (!this.liveRaf) this.liveRaf = requestAnimationFrame(() => { this.liveRaf = 0; this.drawLive(); this.onDraw?.(); });
+    } else this.redraw();
+  }
+  // 종이 크기 등이 바뀐 뒤: 필기 자리가 실제로 달라졌을 때만 다시 그린다.
+  redrawIfMoved() {
+    const a = this.at, p = this.place();
+    if (!a || p.x !== a.x || p.y !== a.y || p.k !== a.k || Math.abs(p.top - a.top) > this.pad) this.redraw();
+    else if (p.top !== a.top) this.scrolled();
   }
   // 레이어 순서대로, 숨긴 레이어는 빼고.
   ordered() {
@@ -308,7 +338,8 @@ export class Ink {
   commit(s, shape) {
     if (this.layer) s.l = this.layer;
     this.strokes.push(s); this.pushOp({ add: s });
-    if (this.strokes.some(x => (x.l || 0) > this.layer)) this.draw(); else { drawStroke(this.base.getContext('2d'), s); this.onDraw?.(); }
+    // 더 위 레이어가 없으면 새 획만 덧그린다 (base 에는 마지막으로 그릴 때의 좌표 변환이 걸려 있다).
+    if (!this.at || this.strokes.some(x => (x.l || 0) > this.layer)) this.draw(); else { drawStroke(this.base.getContext('2d'), s); this.onDraw?.(); }
     this.onChange();
     this.onStroke?.(s, !!shape);
   }
@@ -325,17 +356,22 @@ export class Ink {
   }
   redraw() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
   draw() {
-    const ctx = this.base.getContext('2d');
-    this.prep(ctx);
-    const top = (this.scroll.scrollTop - this.wrap.offsetTop) / this.scale, bot = top + this.scroll.clientHeight / this.scale;
-    for (const s of this.ordered()) { const b = bbox(s); if (b[3] >= top && b[1] <= bot) drawStroke(ctx, s); }
+    const ctx = this.base.getContext('2d'), pad = this.pad;
+    this.prep(ctx, pad);
+    this.at = this.place(); this.base.style.transform = '';
+    const top = (this.at.top - pad - this.at.y) / this.scale, bot = top + (this.scroll.clientHeight + pad * 2) / this.scale;
+    // 끌고 있는 선택 필기는 live 에 따로 그리므로 여기서는 뺀다.
+    const lifted = this.drag?.lifted;
+    for (const s of this.ordered()) { if (lifted?.has(s)) continue; const b = bbox(s); if (b[3] >= top && b[1] <= bot) drawStroke(ctx, s); }
     this.drawLive();
     this.onDraw?.();
   }
   drawLive() {
     const ctx = this.live.getContext('2d');
     this.prep(ctx);
+    if (this.drag?.lifted) for (const s of this.ordered()) if (this.drag.lifted.has(s)) drawStroke(ctx, s);
     if (this.cur) drawStroke(ctx, this.cur);
+    ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';   // 안내선(지우개 원, 선택 테두리 등)은 방금 그린 획의 선 모양을 물려받지 않게 한다
     if (this.eraseAt) {
       ctx.strokeStyle = '#888'; ctx.lineWidth = 1 / this.scale;
       ctx.beginPath(); ctx.arc(this.eraseAt[0], this.eraseAt[1], this.cfg.eraser.w, 0, 7); ctx.stroke();
@@ -380,7 +416,7 @@ export class Ink {
   }
   // 화면의 한 점에 있는 필기 색을 읽는다 (스포이트). 필기가 없으면 null.
   pickAt(e) {
-    const dpr = window.devicePixelRatio || 1, r = this.live.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1, r = this.base.getBoundingClientRect();
     const d = this.base.getContext('2d').getImageData(Math.round((e.clientX - r.left) * dpr), Math.round((e.clientY - r.top) * dpr), 1, 1).data;
     if (d[3] < 8) return null;
     const a = d[3] / 255;
@@ -410,6 +446,9 @@ export class Ink {
   lassoMove(x, y) {
     const d = this.drag;
     if (d.kind === 'lasso') { d.path.push(x, y); this.drawLive(); return; }
+    // 처음 움직일 때 선택한 필기를 뺀 나머지를 한 번만 그려 둔다. 끄는 동안에는 선택한 필기만 다시 그린다.
+    const first = !d.lifted;
+    if (first) d.lifted = new Set(d.orig.keys());
     d.moved = true;
     let f;
     if (d.kind === 'move') { const dx = x - d.x0, dy = y - d.y0; f = (px, py) => [px + dx, py + dy]; d.k = 1; }
@@ -425,13 +464,13 @@ export class Ink {
       for (let i = 0; i < p.length; i += 3) { const q = f(o.p[i], o.p[i + 1]); p[i] = r1(q[0]); p[i + 1] = r1(q[1]); p[i + 2] = o.p[i + 2]; }
       s.p = p; s.w = Math.max(0.5, r1(o.w * d.k)); boxes.delete(s);
     }
-    this.draw();
+    if (first) this.draw(); else { this.drawLive(); this.onDraw?.(); }
   }
   lassoUp() {
     const d = this.drag; this.drag = null;
     if (d.kind !== 'lasso') {
-      if (d.moved) { this.pushOp({ mod: [...d.orig].map(([s, o]) => ({ s, b: o, a: { p: s.p, w: s.w } })) }); this.onChange(); }
-      this.drawLive();
+      if (d.moved) { this.pushOp({ mod: [...d.orig].map(([s, o]) => ({ s, b: o, a: { p: s.p, w: s.w } })) }); this.draw(); this.onChange(); }
+      else this.drawLive();
       return;
     }
     const q = d.path;
@@ -602,10 +641,11 @@ export class Ink {
   erase(x, y) {
     this.eraseAt = [x, y];
     const r = this.cfg.eraser.w;
+    let changed = false;
     for (let i = this.strokes.length - 1; i >= 0; i--) {
       const s = this.strokes[i];
       if (!this.mine(s) || this.hiddenLayers.has(s.l || 0) || !hit(s, x, y, r)) continue;
-      if (!this.eraseBefore) { this.erasing.push({ i, s: this.strokes.splice(i, 1)[0] }); continue; }
+      if (!this.eraseBefore) { this.erasing.push({ i, s: this.strokes.splice(i, 1)[0] }); changed = true; continue; }
       // 부분 지우개: 지우개에 닿은 점만 빼고 남은 조각들로 나눈다.
       const p = dense(s.p), lim = r + s.w / 2, parts = [];
       let run = [];
@@ -616,9 +656,9 @@ export class Ink {
       if (run.length) parts.push(run);
       if (parts.length === 1 && parts[0].length === p.length) continue;
       this.strokes.splice(i, 1, ...parts.filter(q => q.length > 3).map(q => ({ ...s, p: q })));
-      this.erasing.push(1);
+      this.erasing.push(1); changed = true;
     }
-    this.draw();
+    if (changed) this.draw(); else this.drawLive();
   }
   // 되돌리기 기록: add(획 하나), adds(여러 획), erase(지운 획과 자리), mod(획 속성의 앞뒤 값)
   undo() {

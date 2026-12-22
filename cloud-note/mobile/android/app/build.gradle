@@ -7,8 +7,8 @@ android {
         applicationId "com.sparkhub.cloudnote"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 8
-        versionName "1.7"
+        versionCode 9
+        versionName "1.8"
         // 손글씨 인식 라이브러리가 기기 종류마다 10MB씩이라 요즘 휴대폰·태블릿이 쓰는 64비트 ARM만 넣는다.
         ndk { abiFilters 'arm64-v8a' }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
