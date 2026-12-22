@@ -10,7 +10,7 @@ import { getFile } from './store.js';
 import { handAvailable, handReady, recognize, inkSig, groupLines } from './hand.js';
 import { inkText } from './bridge.js';
 import { TEXT_FONT } from './ink.js';
-import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines, readHandImage } from './ai.js';
+import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines, readHandImage, sealAiToken, aiTokenSaved } from './ai.js';
 import { renderNote } from './files.js';
 import { shareText } from './bridge.js';
 
@@ -1156,7 +1156,7 @@ function openSettings() {
   F.driveClientId.value = d.clientId || ''; F.driveClientSecret.value = d.clientSecret || '';
   F.sftpHost.value = f.host || ''; F.sftpPort.value = f.port || 22; F.sftpUser.value = f.user || ''; F.sftpPassword.value = f.password || ''; F.sftpKey.value = f.key || ''; F.sftpDir.value = f.dir || 'cloudnote';
   F.notionToken.value = n.token || ''; F.notionParent.value = n.parent || ''; F.notionAuto.checked = !!n.auto;
-  const a = s.ai || {}; F.aiUrl.value = a.url || ''; F.aiToken.value = a.token || ''; F.aiPhoneFirst.checked = a.phoneFirst !== false; aiSettingsState();
+  const a = s.ai || {}; F.aiUrl.value = a.url || ''; F.aiToken.value = ''; F.aiToken.placeholder = aiTokenSaved() ? '저장됨 (바꾸려면 새 암호를 넣으세요)' : ''; F.aiPhoneFirst.checked = a.phoneFirst !== false; aiSettingsState();
   driveState();
   $('#sftp-state').textContent = platform === 'web' ? 'SFTP는 설치한 앱에서만 쓸 수 있습니다.' : '';
   $('#notion-state').textContent = ''; $('#drive-code').hidden = true;
@@ -1171,10 +1171,14 @@ function collect() {
   s.drive = { ...d, clientId: F.driveClientId.value.trim(), clientSecret: F.driveClientSecret.value.trim() };
   s.sftp = { ...f, fingerprint: old.host === f.host && +old.port === f.port ? old.fingerprint : '' };
   s.notion = { token: F.notionToken.value.trim(), parent: F.notionParent.value.trim(), auto: F.notionAuto.checked };
-  s.ai = aiForm();
+  // 접속 암호 칸을 비워 두면 저장해 둔 암호를 그대로 쓴다. 새로 넣은 암호는 저장 직후 암호화한다.
+  const af = aiForm(), oldAi = s.ai || {};
+  s.ai = af.token ? { url: af.url, phoneFirst: af.phoneFirst, token: af.token } : { ...oldAi, url: af.url, phoneFirst: af.phoneFirst };
   saveSettings(s);
+  sealAiToken().catch(e => toast('접속 암호를 암호화하지 못했습니다: ' + e.message, 6000));
   return s;
 }
+sealAiToken().catch(() => {});   // 예전 버전이 그대로 저장해 둔 암호가 있으면 암호화해 둔다
 const aiForm = () => ({ url: F.aiUrl.value.trim().replace(/\/+$/, ''), token: F.aiToken.value.trim(), phoneFirst: F.aiPhoneFirst.checked });
 async function aiSettingsState() {
   $('#ai-state').textContent = ''; $('#ai-phone-wrap').hidden = platform !== 'mobile';
@@ -1186,7 +1190,7 @@ async function aiSettingsState() {
 }
 $('#btn-ai-test').addEventListener('click', async () => {
   const st = $('#ai-state'), a = aiForm();
-  if (!a.token) { st.textContent = '접속 암호를 먼저 넣어 주세요.'; return; }
+  if (!a.token && !aiTokenSaved()) { st.textContent = '접속 암호를 먼저 넣어 주세요.'; return; }
   st.textContent = '연결하는 중…';
   try { const r = await sparkCheck(a); st.textContent = `연결 성공 (Claude ${r.model})`; }
   catch (e) { st.textContent = '실패: ' + (e.status ? e.message : (a.url || AI_URL) + ' 에 연결하지 못했습니다'); }

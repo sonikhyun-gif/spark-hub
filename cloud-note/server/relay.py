@@ -8,13 +8,15 @@ API 키를 앱에 넣지 않으려고 둔 다리이며, 파이썬 기본 라이�
   GET  /health   ->  {"ok": true}
 
 - 127.0.0.1 에만 붙는다. 밖에서는 Cloudflare 터널 같은 앞단을 거쳐 들어온다.
-- 요청마다 Authorization: Bearer <접속 암호> 가 맞아야 한다. 암호는 처음 실행할 때
-  만들어 data/state/token 에 둔다(본인만 읽기).
+- 요청마다 Authorization: Bearer <접속 암호> 가 맞아야 한다. 서버는 암호 자체가 아니라
+  SHA-256 해시만 data/state/token.sha256 에 둔다(본인만 읽기). 암호는 만들 때 한 번만 보인다.
+      python3 relay.py --new-token     새 암호(64자)를 만들어 보여 주고 해시를 저장. 예전 암호는 바로 못 쓴다.
 - Claude 는 도구 없이(파일·명령·웹 접근 불가) 빈 폴더에서 글만 쓴다.
 
 환경 변수: NOTE_AI_PORT(18460) NOTE_AI_MODEL(sonnet) NOTE_AI_CLAUDE(claude)
            NOTE_AI_STATE(이 파일 옆 data/state) NOTE_AI_PER_MIN(30)
 """
+import hashlib
 import hmac
 import json
 import os
@@ -38,17 +40,48 @@ slots = threading.Semaphore(2)   # 동시에 돌리는 Claude 수
 recent, recent_lock = [], threading.Lock()
 
 
-def load_token() -> str:
+HASH_FILE = STATE / "token.sha256"
+
+
+def digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def write_private(path: Path, text: str) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as w:
+        w.write(text)
+    os.replace(tmp, path)
+
+
+def new_token() -> str:
+    """새 접속 암호를 만들어 해시만 저장하고, 암호를 돌려준다(이때만 알 수 있다)."""
     STATE.mkdir(parents=True, exist_ok=True)
-    f = STATE / "token"
-    if not f.exists():
-        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as w:
-            w.write(secrets.token_urlsafe(24))
-    return f.read_text().strip()
+    token = secrets.token_urlsafe(48)   # 64자, 384비트
+    write_private(HASH_FILE, digest(token))
+    old = STATE / "token"               # 예전 방식(암호를 그대로 둔 파일)은 지운다
+    if old.exists():
+        old.unlink()
+    return token
 
 
-TOKEN = load_token()
+def token_hash() -> str:
+    """저장된 해시. 요청마다 읽으므로 암호를 바꿔도 서비스를 다시 켤 필요가 없다."""
+    try:
+        return HASH_FILE.read_text().strip()
+    except OSError:
+        pass
+    old = STATE / "token"
+    if old.exists():                    # 예전 파일이 남아 있으면 해시로 옮긴다
+        STATE.mkdir(parents=True, exist_ok=True)
+        write_private(HASH_FILE, digest(old.read_text().strip()))
+        old.unlink()
+        return HASH_FILE.read_text().strip()
+    return ""
+
+
+STATE.mkdir(parents=True, exist_ok=True)
 WORK = STATE / "empty"
 WORK.mkdir(exist_ok=True)
 
@@ -105,7 +138,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def authed(self) -> bool:
         got = self.headers.get("Authorization", "")
-        ok = hmac.compare_digest(got.encode(), ("Bearer " + TOKEN).encode())
+        want = token_hash()
+        ok = bool(want) and got.startswith("Bearer ") and hmac.compare_digest(digest(got[7:]), want)
         if not ok:
             time.sleep(1)   # 암호 대입을 늦춘다
         return ok
@@ -154,7 +188,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if "--new-token" in sys.argv:
+        print(new_token())
+        sys.exit(0)
+    if not token_hash():
+        print("접속 암호가 아직 없습니다. 먼저: python3 relay.py --new-token", file=sys.stderr)
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     srv.daemon_threads = True
-    print(f"클라우드 노트 AI 중계: http://127.0.0.1:{PORT} (모델 {MODEL}, 접속 암호는 {STATE / 'token'})", file=sys.stderr)
+    print(f"클라우드 노트 AI 중계: http://127.0.0.1:{PORT} (모델 {MODEL})", file=sys.stderr)
     srv.serve_forever()

@@ -95,3 +95,12 @@ export async function shareText(title, text) {
   await navigator.clipboard.writeText(text);
   return 'copied';
 }
+
+// 비밀값을 기기의 보안 저장소 키로 암호화한다 (Android Keystore, Windows DPAPI). 브라우저에는 없다.
+export const secret = tauri ? {
+  seal: text => tauri.invoke('secret_seal', { text }).catch(e => { throw msg(e); }),
+  open: data => tauri.invoke('secret_open', { data }).catch(e => { throw msg(e); }),
+} : cap ? {
+  seal: text => cap.nativePromise('CloudBridge', 'seal', { text }).then(r => r.data).catch(e => { throw msg(e); }),
+  open: data => cap.nativePromise('CloudBridge', 'open', { data }).then(r => r.text).catch(e => { throw msg(e); }),
+} : null;

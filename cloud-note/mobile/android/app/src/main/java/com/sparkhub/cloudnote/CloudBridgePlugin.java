@@ -43,6 +43,52 @@ public class CloudBridgePlugin extends Plugin {
     private static final String MISMATCH = "FINGERPRINT_MISMATCH: 서버 호스트 키가 지난번과 다릅니다. 설정에서 연결 테스트로 확인해 주세요.";
     private final ExecutorService pool = Executors.newCachedThreadPool();
 
+    // 접속 암호 같은 비밀값은 Android Keystore 의 키(AES-GCM)로 암호화해 둔다. 키는 기기 밖으로 나가지 않는다.
+    private static final String SECRET_KEY = "cloudnote-secret";
+
+    private javax.crypto.SecretKey secretKey() throws Exception {
+        java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        java.security.Key k = ks.getKey(SECRET_KEY, null);
+        if (k != null) return (javax.crypto.SecretKey) k;
+        javax.crypto.KeyGenerator g = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        g.init(new android.security.keystore.KeyGenParameterSpec.Builder(SECRET_KEY,
+                android.security.keystore.KeyProperties.PURPOSE_ENCRYPT | android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256).build());
+        return g.generateKey();
+    }
+
+    /** { text } -> { data }: 암호화한 값(base64, 앞 12바이트는 IV) */
+    @PluginMethod
+    public void seal(PluginCall call) {
+        try {
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.ENCRYPT_MODE, secretKey());
+            byte[] iv = c.getIV(), ct = c.doFinal(call.getString("text", "").getBytes(StandardCharsets.UTF_8));
+            byte[] out = new byte[iv.length + ct.length];
+            System.arraycopy(iv, 0, out, 0, iv.length);
+            System.arraycopy(ct, 0, out, iv.length, ct.length);
+            call.resolve(new JSObject().put("data", Base64.encodeToString(out, Base64.NO_WRAP)));
+        } catch (Exception e) {
+            call.reject("암호화하지 못했습니다: " + e.getMessage());
+        }
+    }
+
+    /** { data } -> { text } */
+    @PluginMethod
+    public void open(PluginCall call) {
+        try {
+            byte[] in = Base64.decode(call.getString("data", ""), Base64.DEFAULT);
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.DECRYPT_MODE, secretKey(), new javax.crypto.spec.GCMParameterSpec(128, in, 0, 12));
+            call.resolve(new JSObject().put("text", new String(c.doFinal(in, 12, in.length - 12), StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            call.reject("이 기기에서 암호를 풀 수 없습니다. 설정에서 접속 암호를 다시 넣어 주세요.");
+        }
+    }
+
     @PluginMethod
     public void http(final PluginCall call) {
         pool.execute(() -> {

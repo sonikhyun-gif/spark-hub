@@ -401,6 +401,51 @@ fn ink_recognize(req: InkReq) -> Result<Vec<String>, String> {
     }
 }
 
+// 접속 암호 같은 비밀값을 Windows 계정에 묶어 암호화한다(DPAPI). 다른 계정이나 다른 PC에서는 풀 수 없다.
+#[cfg(windows)]
+fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>, String> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB};
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut out = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        if protect {
+            CryptProtectData(&input, windows::core::PCWSTR::null(), None, None, None, 0, &mut out)
+        } else {
+            CryptUnprotectData(&input, None, None, None, None, 0, &mut out)
+        }
+        .map_err(|_| "이 PC에서 암호를 풀 수 없습니다. 설정에서 접속 암호를 다시 넣어 주세요.".to_string())?;
+        let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(out.pbData as *mut core::ffi::c_void)));
+        Ok(v)
+    }
+}
+
+#[tauri::command]
+fn secret_seal(text: String) -> Result<String, String> {
+    #[cfg(windows)]
+    return Ok(base64::engine::general_purpose::STANDARD.encode(dpapi(text.as_bytes(), true)?));
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+        Err("이 운영체제에서는 암호화 저장을 쓸 수 없습니다.".into())
+    }
+}
+
+#[tauri::command]
+fn secret_open(data: String) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let raw = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| e.to_string())?;
+        return String::from_utf8(dpapi(&raw, false)?).map_err(|e| e.to_string());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = data;
+        Err("이 운영체제에서는 암호화 저장을 쓸 수 없습니다.".into())
+    }
+}
+
 #[tauri::command(async)]
 fn save_file(app: tauri::AppHandle, name: String, b64: String) -> Result<String, String> {
     use tauri::Manager;
@@ -505,7 +550,7 @@ fn update_install(app: tauri::AppHandle) -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![http, sftp, open_url, google_login, ink_ready, ink_recognize, save_file, update_info, update_check, update_install])
+        .invoke_handler(tauri::generate_handler![http, sftp, open_url, google_login, ink_ready, ink_recognize, save_file, secret_seal, secret_open, update_info, update_check, update_install])
         .run(tauri::generate_context!())
         .expect("앱을 시작하지 못했습니다");
 }

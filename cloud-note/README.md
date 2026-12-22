@@ -122,7 +122,7 @@ sudo 없이 동작합니다. Windows용은 Rust `x86_64-pc-windows-gnullvm` 대�
 
 ```
 NOTE_AI_PORT=8460 python3 server/relay.py     # 127.0.0.1 에만 붙는다
-cat server/data/state/token                    # 앱 설정의 "접속 암호"에 넣을 값
+python3 server/relay.py --new-token            # 접속 암호(64자)를 새로 만든다. 이때 한 번만 보인다
 ```
 
-밖에서는 Cloudflare 터널의 서브도메인(기본 `https://api.sonic.pe.kr` → `http://localhost:8460`)으로 들어온다. 앱은 요청마다 접속 암호를 보내야 하고, 서버는 암호가 틀리면 401, 1분에 30번을 넘으면 429 로 막는다. Claude 는 도구 없이(파일·명령·웹 접근 불가) 빈 폴더에서 글만 쓴다. 서비스로 띄우는 예시는 `server/cloud-note-ai.service`.
+밖에서는 Cloudflare 터널의 서브도메인(기본 `https://api.sonic.pe.kr` → `http://localhost:8460`)으로 들어온다. 서버는 접속 암호의 SHA-256 해시만 보관하고, 앱은 암호를 기기의 보안 저장소(Android Keystore, Windows DPAPI)로 암호화해 둔다. 앱은 요청마다 접속 암호를 보내야 하고, 서버는 암호가 틀리면 401, 1분에 30번을 넘으면 429 로 막는다. Claude 는 도구 없이(파일·명령·웹 접근 불가) 빈 폴더에서 글만 쓴다. 서비스로 띄우는 예시는 `server/cloud-note-ai.service`.
