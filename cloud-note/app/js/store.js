@@ -70,7 +70,7 @@ function summarize(n, m) {
   // 검색은 제목, 본문, 폴더, 태그, 글자로 바꿔 둔 손글씨까지 본다. 잠긴 노트는 검색되지 않는다.
   const hay = n.locked ? '' : [n.title, body, n.folder, (n.tags || []).join(' '), n.inkText, ...strokes.filter(x => x.t === 'tx').map(x => x.text)].filter(Boolean).join('\n').toLowerCase();
   return { id: n.id, v: SUMMARY_V, lc: m?.lc ?? 0, rev: m?.rev ?? null, updatedAt: n.updatedAt, createdAt: n.createdAt, deleted: n.deleted, trashed: n.trashed, fav: n.fav, locked: n.locked,
-    title: n.title, folder: n.folder, tags: n.tags, parent: n.parent, kind: n.kind, l0: lines[0], l1: lines[1], hasInk: strokes.length > 0, hay, files: n.deleted ? [] : fileIds(n) };
+    title: n.title, folder: n.folder, tags: n.tags, parent: n.parent, kind: n.kind, rec: n.rec?.id ? { id: n.rec.id, size: n.rec.size, parts: n.rec.parts } : undefined, l0: lines[0], l1: lines[1], hasInk: strokes.length > 0, hay, files: n.deleted ? [] : fileIds(n) };
 }
 const summaries = new Map();
 let idbp;

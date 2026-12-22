@@ -8,6 +8,7 @@ import { ZoomPad } from './zoom.js';
 import { picking, pickFile, addImage, addAttachment, importPdf, hydrate, saveAttachment, exportImage, printNote, renderNote } from './files.js';
 import { handAvailable, handReady, recognize, inkSig, groupLines } from './hand.js';
 import { fixStart, reportError } from './fix.js';
+import { localAudio, downloadAudio, dropAudio } from './audio.js';
 import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines, readHandImage, makeMinutes, sealAiToken, aiTokenSaved } from './ai.js';
 
 const $ = s => document.querySelector(s);
@@ -88,7 +89,7 @@ const TRASH_DAYS = 30;
 // 완전 삭제: 내용은 비우고 "지워졌다"는 표시만 남겨 다른 기기에서도 지워지게 한다.
 async function purge(n) {
   for (const c of subsOf(n.id)) await purge(c);
-  if (recorder && n.kind === 'transcript') { const full = await getNote(n.id); if (full?.rec?.id) recorder.remove(full.rec.id).catch(() => {}); }
+  if (n.rec?.id) { dropAudio(n.rec.id); recorder?.remove(n.rec.id).catch(() => {}); }
   await saveLocal({ id: n.id, deleted: true, title: '', html: '', strokes: [], createdAt: n.createdAt, updatedAt: Date.now() }, { touch: false });
   await dropVersions(n.id);
   scheduleSync(500);
@@ -1188,11 +1189,8 @@ function showSub(n) {
   $('#sub-partial').hidden = true;
   $('#sub-minutes').hidden = n.kind !== 'transcript' || recording;
   $('#sub-del').hidden = recording;
-  $('#sub-share').hidden = true; subAudio.hidden = true; subAudio.removeAttribute('src');
-  if (recorder && n.rec?.id && !recording) recorder.file(n.rec.id).then(f => {
-    if (!f || sub !== n) return;
-    subAudio.src = f.url; subAudio.hidden = false; $('#sub-share').hidden = false;
-  }).catch(() => {});
+  $('#sub-share').hidden = true; $('#sub-fetch').hidden = true; clearAudio();
+  if (n.rec?.id && !recording) localAudio(n.rec).then(a => { if (sub === n) playAudio(n, a); }).catch(() => {});
   subPanel.hidden = false;
   renderSubs(); layout();
   if (recording) subText.scrollTop = subText.scrollHeight;
@@ -1206,7 +1204,7 @@ async function openSub(id) {
 function closeSub() {
   if (!sub) return;
   flushSub();
-  sub = null; subPanel.hidden = true; subAudio.pause(); subAudio.removeAttribute('src');
+  sub = null; subPanel.hidden = true; clearAudio();
   renderSubs(); layout();
 }
 async function flushSub() {
@@ -1217,6 +1215,30 @@ async function flushSub() {
   await saveLocal(sub);
   scheduleSync();
 }
+// 녹음 듣기: 녹음한 휴대폰은 자기 파일을, 다른 기기는 클라우드에서 받아 둔 것을 튼다.
+let audioUrl = '';
+function clearAudio() {
+  subAudio.pause(); subAudio.removeAttribute('src'); subAudio.hidden = true;
+  if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = ''; }
+}
+function playAudio(n, a) {
+  const fetchBtn = $('#sub-fetch');
+  if (a) {
+    clearAudio(); if (!a.native) audioUrl = a.url;
+    subAudio.src = a.url; subAudio.hidden = false; fetchBtn.hidden = true; $('#sub-share').hidden = !a.native;
+    return;
+  }
+  fetchBtn.hidden = false; fetchBtn.disabled = !n.rec.parts;
+  fetchBtn.textContent = n.rec.parts ? `녹음 받기 (${(n.rec.size / 1048576).toFixed(1)}MB)` : '녹음 파일이 아직 클라우드에 없습니다';
+}
+$('#sub-fetch').addEventListener('click', async () => {
+  const n = sub, b = $('#sub-fetch'); if (!n?.rec?.parts) return;
+  b.disabled = true;
+  try {
+    const a = await downloadAudio(n.rec, (i, total) => { b.textContent = `받는 중 ${i}/${total}`; });
+    if (sub === n) playAudio(n, a);
+  } catch (e) { toast(e.message, 7000); if (sub === n) playAudio(n, null); }
+});
 subText.addEventListener('input', () => { if (!sub || live?.subId === sub.id) return; subDirty = true; clearTimeout(subTimer); subTimer = setTimeout(flushSub, 800); });
 $('#sub-close').addEventListener('click', closeSub);
 $('#sub-del').addEventListener('click', async () => {
@@ -1360,7 +1382,7 @@ onSync(async ev => {
   statusEl.classList.toggle('err', ev.state === 'error');
   statusEl.textContent = {
     off: '클라우드 미설정 · 이 기기에만 저장됩니다',
-    syncing: '동기화 중…',
+    syncing: ev.message || '동기화 중…',
     ok: '동기화됨 · ' + fmtDate(ev.at || Date.now()),
     error: '동기화 실패: ' + ev.message,
   }[ev.state];

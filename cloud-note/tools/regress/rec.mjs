@@ -1,4 +1,5 @@
-import { createRequire } from 'module'; const { chromium } = createRequire('/')('playwright');
+import { createRequire } from 'module';
+const { chromium } = createRequire(import.meta.url)('playwright');
 // 녹음·전사·회의록 흐름 검사. 가짜 녹음기를 끼워 화면 쪽만 본다(실제 마이크·음성 인식은 폰에서 확인).
 // 쓰는 법: app/ 을 정적 서버로 띄우고  node tools/regress/rec.mjs http://127.0.0.1:포트/
 const base = process.argv[2];
@@ -27,7 +28,7 @@ process.on("uncaughtException", e => { console.log(out.join("\n")); console.log(
 for (const [label, vp] of [['phone', { width: 400, height: 860 }], ['pc', { width: 1280, height: 800 }]]) {
   const ctx = await b.newContext({ viewport: vp, deviceScaleFactor: 2 });
   const pg = await ctx.newPage();
-  const errs = []; pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+  const errs = []; pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errs.push(m.text()); });   // 가짜 기기에 없는 파일 주소는 넘어간다
   let asked = null;
   await pg.route('**/fakeai/v1/ask', async r => { asked = JSON.parse(r.request().postData()); await r.fulfill({ json: { text: '## 요약\n- 신제품 출시 일정을 논의했다.\n- 3월 출시로 정했다.\n## 논의 내용\n- 디자인 시안 두 가지를 비교했다.\n## 결정 사항\n- 3월 둘째 주 출시\n## 할 일\n- 견적 받기 (김 과장, 금요일까지)' } }); });
   if (label === 'phone') await pg.addInitScript(fake);

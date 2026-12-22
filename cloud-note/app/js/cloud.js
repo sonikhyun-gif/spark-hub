@@ -1,5 +1,5 @@
 // 클라우드 저장소 두 가지(Google Drive, SFTP)를 같은 모양으로 감싼다.
-//   list()            -> [{ name, rev, ref }]
+//   list()            -> [{ name, rev, ref, size }]  (size: 바이트 수)
 //   getMany(items)    -> [text | null]
 //   putMany([{ name, text, ref }]) -> [{ rev, ref }]
 import { http, json, sftp, platform, google } from './bridge.js';
@@ -101,8 +101,8 @@ function drive() {
       let page = '';
       do {
         const q = encodeURIComponent(`'${fid}' in parents and trashed=false`);
-        const r = await api('GET', `/drive/v3/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,md5Checksum)${page && '&pageToken=' + page}`);
-        for (const f of r.files) out.push({ name: f.name, rev: f.md5Checksum, ref: f.id });
+        const r = await api('GET', `/drive/v3/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,md5Checksum,size)${page && '&pageToken=' + page}`);
+        for (const f of r.files) out.push({ name: f.name, rev: f.md5Checksum, ref: f.id, size: f.size == null ? null : +f.size });
         page = r.nextPageToken || '';
       } while (page);
       return out;
@@ -142,7 +142,7 @@ function sftpBackend() {
   const cfg = () => loadSettings().sftp || {};
   const rev = f => f.mtime + ':' + f.size;
   return {
-    async list() { return (await sftpRun(cfg(), [{ op: 'list' }]))[0].files.map(f => ({ name: f.name, rev: rev(f), ref: f.name })); },
+    async list() { return (await sftpRun(cfg(), [{ op: 'list' }]))[0].files.map(f => ({ name: f.name, rev: rev(f), ref: f.name, size: f.size })); },
     async getMany(items) { return items.length ? (await sftpRun(cfg(), items.map(i => ({ op: 'get', name: i.name })))).map(r => r.data ?? null) : []; },
     async putMany(items) { return items.length ? (await sftpRun(cfg(), items.map(i => ({ op: 'put', name: i.name, data: i.text })))).map((r, k) => ({ rev: rev(r), ref: items[k].name })) : []; },
   };

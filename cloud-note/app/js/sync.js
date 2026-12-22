@@ -2,6 +2,7 @@
 import { allMeta, allSummaries, getNote, getMeta, putMeta, putNoteRaw, saveLocal, newId, loadSettings, allFileIds, getFile, putFile } from './store.js';
 import { backend } from './cloud.js';
 import { sendToNotion } from './notion.js';
+import { uploadAudio } from './audio.js';
 
 const listeners = new Set();
 export const onSync = fn => listeners.add(fn);
@@ -91,6 +92,17 @@ async function run() {
       }
     }
 
+    // 2-2) 녹음 파일: 이 휴대폰이 녹음한 것을 조각으로 나눠 올린다. 크니까 한 차례에 몇 조각씩만 올리고 이어 간다.
+    let audioErr = '';
+    try {
+      const a = await uploadAudio(be, listing, allSummaries().filter(n => !n.deleted && n.rec?.id), 6, message => emit({ state: 'syncing', message }));
+      for (const u of a.updates) {
+        const n = await getNote(u.id);
+        if (n?.rec) { n.rec = { ...n.rec, ...u.rec }; await saveLocal(n, { touch: false }); changed.push(n.id); }
+      }
+      if (a.left || a.updates.length) again = true;   // 남은 조각, 또는 방금 적은 조각 수를 곧 이어서 올린다
+    } catch (e) { audioErr = e.message || String(e); }
+
     // 3) Notion 자동 전송 (이 기기에서 내용을 고친 노트만)
     const s = loadSettings();
     let notionErr = '';
@@ -101,7 +113,7 @@ async function run() {
         try { await sendToNotion(n.id); changed.push(n.id); } catch (e) { notionErr = e.message; }
       }
     }
-    emit({ state: 'ok', at: Date.now(), changed, files: gotFiles, message: notionErr && 'Notion 전송 실패: ' + notionErr });
+    emit({ state: 'ok', at: Date.now(), changed, files: gotFiles, message: notionErr ? 'Notion 전송 실패: ' + notionErr : audioErr && '녹음 파일을 올리지 못했습니다(다음 동기화 때 이어서 올립니다): ' + audioErr });
   } catch (e) {
     console.error(e);
     emit({ state: 'error', message: e.message || String(e) });

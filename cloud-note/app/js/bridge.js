@@ -98,6 +98,7 @@ export const recorder = cap ? {
   pending: () => rcall('pending').then(r => r.list || []), // 끝났지만 아직 노트에 옮기지 않은 녹음
   ack: id => rcall('ack', { id }),
   file: id => rcall('file', { id }).then(r => r.exists ? { ...r, url: cap.convertFileSrc(r.path) } : null),
+  read: (id, offset, len) => rcall('read', { id, offset, len }).then(r => r.b64),   // 녹음 파일의 한 부분(base64)
   share: (id, title) => rcall('share', { id, title }),
   remove: id => rcall('remove', { id }),
 } : null;

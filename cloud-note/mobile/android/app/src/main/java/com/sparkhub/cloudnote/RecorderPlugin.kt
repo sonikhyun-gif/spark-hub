@@ -14,7 +14,9 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
+import android.util.Base64
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
@@ -149,6 +151,27 @@ class RecorderPlugin : Plugin() {
     fun file(call: PluginCall) {
         val f = audio(call)
         call.resolve(JSObject().put("exists", f != null).put("path", f?.path ?: "").put("size", f?.length() ?: 0))
+    }
+
+    /** { id, offset, len } -> { b64 } 녹음 파일의 한 부분. 클라우드에 조각으로 올릴 때 쓴다. */
+    @PluginMethod
+    fun read(call: PluginCall) {
+        val f = audio(call) ?: run { call.reject("이 기기에 녹음 파일이 없습니다."); return }
+        val off = (call.getDouble("offset", 0.0) ?: 0.0).toLong()
+        val len = minOf(call.getInt("len", 0) ?: 0, 4 * 1024 * 1024)
+        pool.execute {
+            try {
+                val buf = ByteArray(len)
+                var n = 0
+                RandomAccessFile(f, "r").use { r ->
+                    r.seek(off)
+                    while (n < len) { val k = r.read(buf, n, len - n); if (k < 0) break; n += k }
+                }
+                call.resolve(JSObject().put("b64", Base64.encodeToString(buf, 0, n, Base64.NO_WRAP)))
+            } catch (e: Exception) {
+                call.reject("녹음 파일을 읽지 못했습니다: " + (e.message ?: e.javaClass.simpleName))
+            }
+        }
     }
 
     /** { id, title } 녹음 파일을 다른 앱으로 보낸다(내 파일에 저장, 메신저 등). */
