@@ -4,6 +4,8 @@ buildscript {
     
     repositories {
         google()
+        // Maven Central 이 빌드 서버를 자주 막아(429) Google 이 두는 같은 내용의 거울을 먼저 본다.
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         mavenCentral()
     }
     dependencies {
@@ -22,6 +24,8 @@ apply from: "variables.gradle"
 allprojects {
     repositories {
         google()
+        // Maven Central 이 빌드 서버를 자주 막아(429) Google 이 두는 같은 내용의 거울을 먼저 본다.
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         mavenCentral()
     }
 }
