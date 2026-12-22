@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>SparkZip</AssemblyName>
+    <RootNamespace>SparkZip</RootNamespace>
+    <ApplicationIcon>SparkZip.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.3.0</Version>
+    <Product>SparkZip</Product>
+    <Company>SparkZip</Company>
+    <Copyright>SparkZip</Copyright>
+    <Description>SparkZip - 가볍고 빠른 압축 프로그램</Description>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Public certificate of the spark-fix CA (base64 DER), passed in by the build machine: -p:FixCaCert=... or env FixCaCert.
+         Public, not a secret. Each PC makes its own private key at first use; no secret is built into the app. -->
+    <AssemblyMetadata Include="FixCaCert" Value="$(FixCaCert)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <EmbeddedResource Include="SparkZip.ico" LogicalName="SparkZip.ico" />
+    <!-- 7-Zip engine and docs travel inside the exe, so one file is both app and installer. -->
+    <EmbeddedResource Include="..\..\engine\7z.exe" LogicalName="engine.7z.exe" Condition="Exists('..\..\engine\7z.exe')" />
+    <EmbeddedResource Include="..\..\engine\7z.dll" LogicalName="engine.7z.dll" Condition="Exists('..\..\engine\7z.dll')" />
+    <EmbeddedResource Include="..\..\engine\License-7zip.txt" LogicalName="engine.License-7zip.txt" Condition="Exists('..\..\engine\License-7zip.txt')" />
+    <EmbeddedResource Include="..\..\README.txt" LogicalName="engine.README.txt" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,5 @@
+engine/
+out/
+pkg/
+src/SparkZip/bin/
+src/SparkZip/obj/
