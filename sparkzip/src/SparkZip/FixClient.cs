@@ -205,7 +205,10 @@ namespace SparkZip
             catch (WebException ex)
             {
                 var resp = ex.Response as HttpWebResponse;
-                error = LastError = resp != null ? "enroll HTTP " + (int)resp.StatusCode : ex.Status.ToString();
+                string detail = "";
+                try { if (resp != null) using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) detail = r.ReadToEnd(); } catch { }
+                if (detail.Length > 400) detail = detail.Substring(0, 400);
+                error = LastError = resp != null ? "enroll HTTP " + (int)resp.StatusCode + " " + detail : ex.Status.ToString();
                 return null;
             }
             catch (Exception ex) { error = LastError = ex.GetType().Name + ": " + ex.Message; return null; }
