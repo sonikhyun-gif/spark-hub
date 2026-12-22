@@ -32,13 +32,6 @@ namespace SparkZip
         public static bool CloseWhenDone { get { return GetBool("CloseWhenDone", true); } set { SetBool("CloseWhenDone", value); } }
         public static bool FirstRunDone { get { return GetBool("FirstRunDone", false); } set { SetBool("FirstRunDone", value); } }
 
-        /// <summary>Error report server (sparkzip item on the DGX).</summary>
-        public const string DefaultReportUrl = "http://100.100.251.31:8350";
-        public static string ReportUrl
-        {
-            get { var v = Get("ReportUrl", "") as string; return string.IsNullOrWhiteSpace(v) ? DefaultReportUrl : v.Trim().TrimEnd('/'); }
-            set { Set("ReportUrl", value == null || value.Trim().TrimEnd('/') == DefaultReportUrl ? "" : value.Trim().TrimEnd('/')); }
-        }
         public static bool SendErrorReports { get { return GetBool("SendErrorReports", true); } set { SetBool("SendErrorReports", value); } }
 
         public static bool AutoCheckUpdates { get { return GetBool("AutoCheckUpdates", true); } set { SetBool("AutoCheckUpdates", value); } }

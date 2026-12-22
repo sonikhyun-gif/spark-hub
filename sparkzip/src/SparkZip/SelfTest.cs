@@ -358,7 +358,10 @@ namespace SparkZip
             Check("failed extract job reported", Pending().Length == 3 && Pending().Any(f => File.ReadAllText(f, Encoding.UTF8).Contains("\"operation\":\"x-smart\"")));
 
             // Server unreachable: keep everything for next time.
-            Check("server down keeps reports", Reporter.SendPending("http://127.0.0.1:1", 2000) == 0 && Pending().Length == 3);
+            string testKey = Convert.ToBase64String(Enumerable.Range(1, 32).Select(i => (byte)(i * 7)).ToArray());
+            Check("server down keeps reports", Reporter.SendPending("http://127.0.0.1:1", testKey, 2000) == 0 && Pending().Length == 3);
+            Check("no build key: nothing sent, kept", Reporter.SendPending("http://127.0.0.1:1", "", 2000) == 0 && Pending().Length == 3);
+            Check("fixed intake address", Reporter.FixServer == "https://fix.sonic.pe.kr");
 
             // Fake error server.
             var got = new List<string>();
@@ -373,9 +376,15 @@ namespace SparkZip
                     while (http.IsListening)
                     {
                         var c = http.GetContext();
-                        using (var r = new StreamReader(c.Request.InputStream, Encoding.UTF8)) lock (got) got.Add(c.Request.HttpMethod + " " + c.Request.Url.AbsolutePath + " " + r.ReadToEnd());
-                        var b = Encoding.UTF8.GetBytes("{\"ok\":true}");
-                        c.Response.StatusCode = 201;
+                        byte[] raw;
+                        using (var ms = new MemoryStream()) { c.Request.InputStream.CopyTo(ms); raw = ms.ToArray(); }
+                        string app = c.Request.Headers["X-Fix-App"], time = c.Request.Headers["X-Fix-Time"], nonce = c.Request.Headers["X-Fix-Nonce"], sig = c.Request.Headers["X-Fix-Signature"];
+                        bool valid = app == "sparkzip" && time != null && nonce != null && nonce.Length == 32 && sig != null
+                            && Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - long.Parse(time)) <= 300
+                            && sig == Reporter.Sign(testKey, app, time, nonce, raw);
+                        lock (got) got.Add(c.Request.HttpMethod + " " + c.Request.Url.AbsolutePath + (valid ? " SIGNED " : " BAD ") + Encoding.UTF8.GetString(raw));
+                        var b = Encoding.UTF8.GetBytes(valid ? "{\"ok\":true}" : "{\"ok\":false}");
+                        c.Response.StatusCode = valid ? 201 : 401;
                         c.Response.OutputStream.Write(b, 0, b.Length);
                         c.Response.Close();
                     }
@@ -385,9 +394,12 @@ namespace SparkZip
             th.Start();
             try
             {
-                int sent = Reporter.SendPending("http://localhost:" + port);
+                int sent0 = Reporter.SendPending("http://localhost:" + port, Convert.ToBase64String(new byte[32]));
+                Check("wrong key rejected (401) and reports kept", sent0 == 0 && Pending().Length == 3, "sent=" + sent0);
+                got.Clear();
+                int sent = Reporter.SendPending("http://localhost:" + port, testKey);
                 Check("reports sent and deleted", sent == 3 && Pending().Length == 0 && got.Count == 3, "sent=" + sent + " left=" + Pending().Length);
-                Check("POST /api/reports with JSON", got.All(g => g.StartsWith("POST /api/reports {")) && got.Any(g => g.Contains("\"kind\":\"crash\"")), string.Join(" || ", got.Select(g => g.Substring(0, Math.Min(120, g.Length)))));
+                Check("POST /api/reports with JSON", got.All(g => g.StartsWith("POST /api/reports SIGNED {")) && got.Any(g => g.Contains("\"kind\":\"crash\"")), string.Join(" || ", got.Select(g => g.Substring(0, Math.Min(120, g.Length)))));
             }
             finally { http.Stop(); }
         }

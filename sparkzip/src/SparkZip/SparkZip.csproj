@@ -8,7 +8,7 @@
     <RootNamespace>SparkZip</RootNamespace>
     <ApplicationIcon>SparkZip.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.2.1</Version>
+    <Version>1.2.2</Version>
     <Product>SparkZip</Product>
     <Company>SparkZip</Company>
     <Copyright>SparkZip</Copyright>
@@ -20,6 +20,10 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Signing key for fix.sonic.pe.kr, passed in by the build machine: -p:FixKey=<base64>. Never committed. -->
+    <AssemblyMetadata Include="FixKey" Value="$(FixKey)" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Windows.Forms" />

@@ -36,7 +36,7 @@ SparkZip - 가볍고 빠른 Windows 압축 프로그램
 [오류 신고]
 - 작업이 실패하거나 프로그램이 비정상 종료되면 그 작업의 로그를 %LOCALAPPDATA%\SparkZip\logs\pending 에 남깁니다.
   (성공한 작업의 로그는 바로 지웁니다. 암호는 기록하지 않습니다.)
-- 다음에 SparkZip을 실행하면 오류 접수 서버로 보내고 지웁니다. [설정]에서 끌 수 있습니다.
+- 다음에 SparkZip을 실행하면 공통 오류 접수 서버(fix.sonic.pe.kr, HTTPS + 앱 서명)로 보내고 지웁니다. [설정]에서 끌 수 있습니다.
 
 [제거]
 Windows 설정 > 앱 > 설치된 앱 > SparkZip > 제거
