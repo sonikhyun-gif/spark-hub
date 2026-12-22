@@ -209,11 +209,13 @@ class RecorderService : Service() {
             enc = AacWriter(aac, RATE)
             rec = newRecord(s)
             val buf = ByteArray(RATE * 2 / 10)   // 100ms
+            val gain = AutoGain()
             var bad = 0
             while (s.running) {
                 val n = rec!!.read(buf, 0, buf.size)
                 if (n > 0) {
                     bad = 0
+                    gain.apply(buf, n)
                     enc.write(buf, n)
                     feed.offer(buf.copyOf(n))   // 인식기가 밀려 꽉 찼으면 그 조각은 받아쓰기에서만 빠진다(파일에는 남는다)
                 } else {
@@ -389,6 +391,45 @@ class RecorderService : Service() {
         session?.running = false
         scope.cancel()
         super.onDestroy()
+    }
+}
+
+/**
+ * 작게 들어온 목소리를 키운다. 멀리 앉은 사람의 말도 받아쓰기가 알아듣고, 녹음을 들을 때도 잘 들리게 한다.
+ * 말소리가 있는 조각의 크기를 보고 배율을 천천히 올리고(최대 12배), 소리가 커져 깨질 것 같으면 바로 내린다.
+ * 조용한 구간에서는 배율을 바꾸지 않아, 말이 없을 때 잡음만 점점 커지는 일을 막는다.
+ */
+class AutoGain {
+    private var g = 1f
+    fun apply(buf: ByteArray, len: Int) {
+        val n = len / 2
+        if (n == 0) return
+        var sum = 0.0
+        var peak = 0
+        for (i in 0 until n) {
+            val v = (buf[2 * i + 1].toInt() shl 8) or (buf[2 * i].toInt() and 0xFF)
+            sum += v.toDouble() * v
+            val a = if (v < 0) -v else v
+            if (a > peak) peak = a
+        }
+        val rms = Math.sqrt(sum / n).toFloat()
+        if (rms > NOISE) {
+            val want = (TARGET / rms).coerceIn(1f, MAX)
+            g += (want - g) * if (want > g) 0.08f else 0.3f   // 올릴 때는 1~2초에 걸쳐, 내릴 때는 빨리
+        }
+        if (peak * g > LIMIT) g = (LIMIT / peak).coerceAtLeast(1f)   // 깨지기 전에 바로 낮춘다
+        if (g <= 1.01f) return
+        for (i in 0 until n) {
+            val v = (buf[2 * i + 1].toInt() shl 8) or (buf[2 * i].toInt() and 0xFF)
+            val o = (v * g).toInt().coerceIn(-32768, 32767)
+            buf[2 * i] = o.toByte(); buf[2 * i + 1] = (o shr 8).toByte()
+        }
+    }
+    private companion object {
+        const val TARGET = 3300f   // 맞추려는 말소리 크기(최대의 약 10%, -20dB)
+        const val NOISE = 60f      // 이보다 작으면 말이 없는 것으로 본다
+        const val MAX = 12f
+        const val LIMIT = 29000f
     }
 }
 
