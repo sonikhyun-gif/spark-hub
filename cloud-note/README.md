@@ -106,6 +106,7 @@ sudo 없이 동작합니다. Windows용은 Rust `x86_64-pc-windows-gnullvm` 대�
 - Windows에서 손글씨를 글자로 바꾸려면 해당 언어의 "필기" 기능이 Windows에 설치돼 있어야 합니다(한국어 Windows에는 보통 들어 있음).
 - 클라우드 비밀번호와 토큰은 각 기기의 앱 저장소에 평문으로 저장됩니다. 기기 잠금을 쓰는 것을 권합니다.
 - Android 앱의 서명 키는 비밀값이라 저장소에 없습니다. Spark 의 `~/.config/cloud-note/`(release.jks, keystore.properties)에 있고 빌드가 그것으로 서명합니다. 이 키를 잃으면 덮어 설치(업데이트)를 못 하므로 따로 백업해 둡니다. 키가 없는 곳에서 빌드하면 개발용 키로 서명되며 그런 빌드는 게시하지 않습니다(`tools/release.sh` 가 `mobile/android/signing-cert.sha256` 과 비교해 막습니다).
+- 1.9 까지는 저장소에 있던 개발용 키로 서명했습니다. 2.0 부터는 예전 키에서 새 키로 넘어가는 증명(APK 서명 v3 키 교체, `lineage.bin`)을 붙여 서명하므로 1.9 위에 그대로 업데이트됩니다. Android 9 이상은 새 키를, Android 8 은 예전 키를 봅니다. Google 로그인용 Android 클라이언트에는 예전 키와 새 키의 SHA-1 을 모두 등록합니다.
 - iPhone·Mac용은 만들지 않았습니다. 같은 코드로 가능하지만 Apple 개발자 계정과 Mac이 필요합니다.
 
 ## AI 도우미

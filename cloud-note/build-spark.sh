@@ -17,6 +17,26 @@ ANDROID_SDK=${ANDROID_HOME:-$HOME/Android/Sdk}
 ARM_AAPT2=${ARM_AAPT2:-$HOME/workspace/doc-viewer/tools/buildenv/sdk/build-tools/aapt2}
 mkdir -p "$B/dl" dist
 
+# 배포 서명. 서명 키는 저장소 밖(기본 ~/.config/cloud-note)에 있다.
+# 1.9 까지는 저장소에 있던 개발용 키로 서명했다. 그 위에 그대로 업데이트되도록, 예전 키에서 새 키로 넘어가는
+# 증명(lineage, APK 서명 v3 키 교체)을 붙여 서명한다. Android 9(API 28) 이상은 새 키를 보고, 그 아래는 예전 키를 본다.
+# 증명에서 예전 키의 되돌리기(rollback) 권한은 꺼져 있어, 예전 키만으로 서명한 APK 는 새 버전을 덮어쓰지 못한다.
+sign_android() {
+  local in=$1 out=$2 dir=${CLOUDNOTE_SIGN_DIR:-$HOME/.config/cloud-note}
+  local signer; signer=$(ls "$ANDROID_SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+  if [ -f "$dir/keystore.properties" ] && [ -f "$dir/lineage.bin" ] && [ -f "$dir/legacy-debug.keystore" ] && [ -n "$signer" ]; then
+    KSPASS=$(sed -n 's/^storePassword=//p' "$dir/keystore.properties") "$signer" sign \
+      --ks "$dir/legacy-debug.keystore" --ks-pass pass:android --ks-key-alias androiddebugkey \
+      --next-signer --ks "$dir/release.jks" --ks-pass env:KSPASS --ks-key-alias "$(sed -n 's/^keyAlias=//p' "$dir/keystore.properties")" \
+      --lineage "$dir/lineage.bin" --rotation-min-sdk-version 28 --out "$out" "$in"
+    rm -f "$out.idsig"
+    echo "Android 서명: 배포 키(키 교체 증명 포함)"
+  else
+    cp "$in" "$out"
+    echo "Android 서명: 배포 키 없음 (이 빌드는 게시하지 않는다)"
+  fi
+}
+
 build_android() {
   [ -x "$ARM_AAPT2" ] || { echo "ARM용 aapt2 없음: $ARM_AAPT2 (ARM_AAPT2 로 지정)" >&2; exit 1; }
   [ -d "$ANDROID_SDK/platforms" ] || { echo "Android SDK 없음: $ANDROID_SDK" >&2; exit 1; }
@@ -25,7 +45,7 @@ build_android() {
   npm ci
   npx cap sync android
   (cd android && ./gradlew assembleDebug --no-daemon -Pandroid.aapt2FromMavenOverride="$ARM_AAPT2")
-  cp android/app/build/outputs/apk/debug/app-debug.apk "$ROOT/dist/CloudNote.apk"
+  sign_android android/app/build/outputs/apk/debug/app-debug.apk "$ROOT/dist/CloudNote.apk"
   cd "$ROOT"
 }
 
