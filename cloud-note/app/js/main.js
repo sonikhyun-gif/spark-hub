@@ -1193,7 +1193,7 @@ $('#btn-ai-test').addEventListener('click', async () => {
   if (!a.token && !aiTokenSaved()) { st.textContent = '접속 암호를 먼저 넣어 주세요.'; return; }
   st.textContent = '연결하는 중…';
   try { const r = await sparkCheck(a); st.textContent = `연결 성공 (Claude ${r.model})`; }
-  catch (e) { st.textContent = '실패: ' + (e.status ? e.message : (a.url || AI_URL) + ' 에 연결하지 못했습니다'); }
+  catch (e) { st.textContent = '실패: ' + (e.status ? `${e.message} (응답 ${e.status})` : `${a.url || AI_URL} 에 연결하지 못했습니다 (${e.message})`); }
 });
 $('#btn-settings').addEventListener('click', openSettings);
 dlg.addEventListener('close', () => {
