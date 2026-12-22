@@ -315,9 +315,7 @@ fieldset{border-radius:16px}
   #sel-bar{bottom:auto;top:110px}
 }
 
-/* ===== 새 디자인 2차: 컨셉 목업에 맞춤 (글꼴, 선 아이콘, 떠 있는 도구 막대, PC 아이콘 줄) ===== */
-@font-face{font-family:Pretendard;font-weight:45 920;font-style:normal;font-display:swap;src:url(vendor/PretendardVariable.woff2) format("woff2-variations")}
-body{font-family:Pretendard,system-ui,-apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo",sans-serif;letter-spacing:-.01em}
+/* ===== 새 디자인 2차: 컨셉 목업에 맞춤 (선 아이콘, 떠 있는 도구 막대, PC 아이콘 줄) ===== */
 #rail{display:none}
 .grow{flex:1}
 
