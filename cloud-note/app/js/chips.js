@@ -1,0 +1,30 @@
+// 보기 고르기(select#view)를 알약 모양 버튼 줄로 보여 준다. select 는 그대로 두고 값만 바꿔 change 를 보낸다.
+const sel = document.getElementById('view'), box = document.getElementById('view-chips'), title = document.getElementById('side-title');
+const label = o => {
+  const v = o.value, n = (o.textContent.match(/\((\d+)\)\s*$/) || [])[1];
+  if (v === 'all') return ['전체' + (n ? ' ' + n : ''), '모든 노트'];
+  if (v === 'fav') return ['즐겨찾기', '즐겨찾기'];
+  if (v === 'trash') return ['휴지통' + (n > 0 ? ' ' + n : ''), '휴지통'];
+  if (v.startsWith('f:')) return [v.slice(2), v.slice(2)];
+  if (v.startsWith('t:')) return ['#' + v.slice(2), '#' + v.slice(2)];
+  return [o.textContent, o.textContent];
+};
+function mark() {
+  for (const b of box.children) { const on = b.dataset.v === sel.value; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); if (on && title) title.textContent = b.dataset.t; }
+}
+function render() {
+  box.replaceChildren(...[...sel.options].map(o => {
+    const b = document.createElement('button'), [chip, head] = label(o);
+    b.type = 'button'; b.dataset.v = o.value; b.dataset.t = head; b.textContent = chip; return b;
+  }));
+  mark();
+}
+if (sel && box) {
+  box.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || b.dataset.v === sel.value) return;
+    sel.value = b.dataset.v; sel.dispatchEvent(new Event('change', { bubbles: true })); mark();
+  });
+  sel.addEventListener('change', mark);
+  new MutationObserver(render).observe(sel, { childList: true });
+  box.hidden = false; box.parentElement.classList.add('chips-on'); render();
+}
