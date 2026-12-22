@@ -45,6 +45,10 @@ echo "== 빌드 결과 검사 =="
 BADGE=$("$AAPT2" dump badging "$APK" 2>/dev/null | head -1 || true)
 echo "$BADGE" | grep -q "versionCode='$CODE_A' versionName='$VER_A'" && ok "APK 버전이 build.gradle 과 같음" || bad "APK 버전이 build.gradle 과 다름"
 grep -q "\"version\": \"$VER_W\"" desktop/src-tauri/tauri.conf.json && grep -q "\"version\": \"$VER_W\"" desktop/package.json && ok "Windows 버전 세 곳이 같음" || bad "Windows 버전이 파일마다 다름"
+# 서명: 정해 둔 배포 키로 서명한 APK 만 게시한다(인증서 지문은 공개값)
+APKSIGNER=$(ls "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+SIGNED=$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' || true)
+[ -n "$SIGNED" ] && [ "$SIGNED" = "$(cat mobile/android/signing-cert.sha256)" ] && ok "APK 가 배포 키로 서명됨" || bad "APK 서명이 배포 키가 아님 (${SIGNED:-확인 못 함})"
 # 오류 접수 CA(공개 인증서): 배포 빌드에는 prod CA 가 들어 있어야 한다
 CA=$("$FIXPY" "$FIXTOOL" --ca-dir "$HOME/.config/spark-fix/ca" ca-show --der-b64 2>/dev/null || true)
 IN_APK=$(unzip -p "$APK" assets/public/fix-ca.json 2>/dev/null | python3 -c "import sys,json; print(json.load(sys.stdin)['der'])" 2>/dev/null || true)

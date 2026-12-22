@@ -1,5 +1,9 @@
 apply plugin: 'com.android.application'
 
+def ksFile = file(System.getenv('CLOUDNOTE_KEYSTORE') ?: "${System.getProperty('user.home')}/.config/cloud-note/keystore.properties")
+def ks = new Properties()
+if (ksFile.exists()) ksFile.withInputStream { ks.load(it) }
+
 android {
     namespace "com.sparkhub.cloudnote"
     compileSdk rootProject.ext.compileSdkVersion
@@ -18,17 +22,25 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // 빌드할 때마다 서명이 바뀌면 덮어 설치가 안 되므로, 저장소에 둔 개발용 키로 항상 같은 서명을 쓴다.
+    // 서명 키는 비밀값이라 저장소에 두지 않는다. 배포 빌드는 저장소 밖의 keystore.properties
+    // (기본 ~/.config/cloud-note/keystore.properties, CLOUDNOTE_KEYSTORE 로 바꿀 수 있다)가 가리키는 키로 서명한다.
+    // 그 파일이 없으면(다른 PC, GitHub Actions) Android 기본 개발용 키로 서명되고, 그런 빌드는 게시하지 않는다.
     signingConfigs {
-        debug {
-            storeFile file('debug.keystore')
-            storePassword 'android'
-            keyAlias 'androiddebugkey'
-            keyPassword 'android'
+        release {
+            if (ksFile.exists()) {
+                storeFile file(ks['storeFile'])
+                storePassword ks['storePassword']
+                keyAlias ks['keyAlias']
+                keyPassword ks['keyPassword']
+            }
         }
     }
     buildTypes {
+        debug {
+            if (ksFile.exists()) signingConfig signingConfigs.release
+        }
         release {
+            if (ksFile.exists()) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

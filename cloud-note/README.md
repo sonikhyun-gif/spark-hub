@@ -105,7 +105,7 @@ sudo 없이 동작합니다. Windows용은 Rust `x86_64-pc-windows-gnullvm` 대�
 - Android 앱은 손글씨 인식 라이브러리 때문에 64비트 ARM 기기용으로만 만듭니다.
 - Windows에서 손글씨를 글자로 바꾸려면 해당 언어의 "필기" 기능이 Windows에 설치돼 있어야 합니다(한국어 Windows에는 보통 들어 있음).
 - 클라우드 비밀번호와 토큰은 각 기기의 앱 저장소에 평문으로 저장됩니다. 기기 잠금을 쓰는 것을 권합니다.
-- Android 앱은 저장소에 들어 있는 개발용 키(`mobile/android/app/debug.keystore`)로 서명합니다. 덮어 설치가 되게 하려는 것이며, 스토어에 올릴 때는 별도 키가 필요합니다.
+- Android 앱의 서명 키는 비밀값이라 저장소에 없습니다. Spark 의 `~/.config/cloud-note/`(release.jks, keystore.properties)에 있고 빌드가 그것으로 서명합니다. 이 키를 잃으면 덮어 설치(업데이트)를 못 하므로 따로 백업해 둡니다. 키가 없는 곳에서 빌드하면 개발용 키로 서명되며 그런 빌드는 게시하지 않습니다(`tools/release.sh` 가 `mobile/android/signing-cert.sha256` 과 비교해 막습니다).
 - iPhone·Mac용은 만들지 않았습니다. 같은 코드로 가능하지만 Apple 개발자 계정과 Mac이 필요합니다.
 
 ## AI 도우미
