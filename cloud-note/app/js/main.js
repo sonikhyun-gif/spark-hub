@@ -112,8 +112,63 @@ function renderViews() {
 const inView = n => view === 'trash' ? !!n.trashed : !n.trashed && (view === 'all' || (view === 'fav' && n.fav) || (view[1] === ':' && (view[0] === 'f' ? n.folder === view.slice(2) : (n.tags || []).includes(view.slice(2)))));
 // 검색은 제목, 본문, 폴더, 태그, 글자로 바꿔 둔 손글씨까지 본다.
 const haystack = n => n.locked ? '' : [n.title, plain(n), n.folder, (n.tags || []).join(' '), n.inkText].filter(Boolean).join('\n').toLowerCase();
+// 목록 보기 방식: 줄 목록 또는 썸네일(노트 윗부분을 작게 그린 카드).
+let listMode = loadSettings().listMode === 'grid' ? 'grid' : 'rows';
+const thumbCache = new Map();   // id:updatedAt -> 그려 둔 그림 주소
+const THUMB_W = 240, THUMB_H = 300, THUMB_SCALE = THUMB_W / PAGE_W;
+function drawThumb(n) {
+  const k = n.id + ':' + n.updatedAt;
+  if (thumbCache.has(k)) return thumbCache.get(k);
+  const c = document.createElement('canvas'); c.width = THUMB_W; c.height = THUMB_H;
+  const ctx = c.getContext('2d'), bg = /^#[0-9a-f]{6}$/i.test(n.bg?.c || '') ? n.bg.c : '#ffffff', dark = isDark(bg);
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, THUMB_W, THUMB_H);
+  if (n.locked) { ctx.font = '64px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('🔒', THUMB_W / 2, THUMB_H / 2); }
+  else {
+    ctx.setTransform(THUMB_SCALE, 0, 0, THUMB_SCALE, 0, 0);
+    // 글자는 줄 단위로 간단히 그린다 (서식은 생략).
+    ctx.fillStyle = dark ? '#f3f1ea' : '#1d1c1a'; ctx.font = '16px system-ui,"Malgun Gothic",sans-serif'; ctx.textBaseline = 'top';
+    let y = 22 + (n.pages || []).reduce((h, pg) => h + pg.h + 8, 0);
+    const maxW = PAGE_W - 52, bottom = THUMB_H / THUMB_SCALE;
+    for (const line of plain(n).split('\n')) {
+      if (y > bottom) break;
+      let rest = line || ' ';
+      while (rest && y <= bottom) {
+        let k2 = rest.length;
+        while (k2 > 1 && ctx.measureText(rest.slice(0, k2)).width > maxW) k2 = Math.ceil(k2 * 0.8) - (k2 < 6 ? 1 : 0);
+        ctx.fillText(rest.slice(0, k2), 26, y); rest = rest.slice(k2); y += 25.6;
+      }
+    }
+    if (!dark) ctx.globalCompositeOperation = 'multiply';
+    for (const st of n.strokes || []) { if (st.p[1] < bottom + 40) try { drawStroke(ctx, st); } catch { /* 그리지 못한 획은 건너뛴다 */ } }
+  }
+  let url = '';
+  try { url = c.toDataURL('image/webp', 0.8); } catch { /* 빈 썸네일로 둔다 */ }
+  if (thumbCache.size > 300) thumbCache.delete(thumbCache.keys().next().value);
+  thumbCache.set(k, url);
+  return url;
+}
+// 화면에 들어온 카드만 그린다.
+const thumbSeen = new IntersectionObserver(es => {
+  for (const e of es) {
+    if (!e.isIntersecting) continue;
+    thumbSeen.unobserve(e.target);
+    const n = notes.find(x => x.id === e.target.closest('li')?.dataset.id);
+    if (n) e.target.src = drawThumb(n);
+  }
+}, { root: list, rootMargin: '300px' });
+function setListMode(m) {
+  listMode = m; list.classList.toggle('grid', m === 'grid');
+  const b = $('#btn-list-mode'); b.textContent = m === 'grid' ? '☰' : '▦'; b.title = m === 'grid' ? '목록으로 보기' : '썸네일로 보기'; b.setAttribute('aria-label', b.title);
+}
+$('#btn-list-mode').addEventListener('click', () => {
+  setListMode(listMode === 'grid' ? 'rows' : 'grid');
+  const st = loadSettings(); st.listMode = listMode; saveSettings(st);
+  renderList();
+});
+setListMode(listMode);
 function renderList() {
   const q = $('#search').value.trim().toLowerCase();
+  thumbSeen.disconnect();
   list.replaceChildren();
   // 검색할 때는 폴더를 가리지 않고 (휴지통만 따로) 전체에서 찾는다.
   const shown = notes.filter(n => q ? (view === 'trash') === !!n.trashed && haystack(n).includes(q) : inView(n));
@@ -126,6 +181,7 @@ function renderList() {
     const body = plain(n), lines = body.split('\n').filter(Boolean);
     const li = document.createElement('li'); li.dataset.id = n.id;
     if (cur?.id === n.id) li.className = 'sel';
+    if (listMode === 'grid') { const im = document.createElement('img'); im.className = 'thumb'; im.alt = ''; im.width = THUMB_W; im.height = THUMB_H; li.append(im); thumbSeen.observe(im); }
     const t = document.createElement('div'); t.className = 't';
     if (n.fav) { const st = document.createElement('span'); st.className = 'star'; st.textContent = '★'; t.append(st); }
     t.append(n.locked ? '🔒 잠긴 노트' : n.title || lines[0] || (n.strokes?.length ? '손글씨 노트' : '새 노트'));

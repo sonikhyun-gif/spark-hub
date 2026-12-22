@@ -205,3 +205,12 @@ details#drive-manual summary{cursor:pointer;font-size:13px;color:var(--mute);mar
 #ai-out{width:100%;min-height:180px;resize:vertical;line-height:1.5}
 #ai-tasks button:disabled{opacity:.5}
 #dlg-ai.busy #ai-tasks{pointer-events:none;opacity:.6}
+
+/* 노트 목록 썸네일 보기 */
+#list.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:10px;align-content:start;padding-bottom:10px}
+#list.grid li{margin:0;padding:6px;min-width:0}
+#list.grid li.none{grid-column:1/-1}
+#list.grid .thumb{display:block;width:100%;height:auto;aspect-ratio:4/5;object-fit:cover;object-position:top;border:1px solid var(--line);border-radius:8px;background:#fff;margin-bottom:6px}
+#list.grid li.sel .thumb{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc)}
+#list.grid .s span:last-child,#list.grid .tags{display:none}
+#list.grid .t{font-size:14px}
