@@ -126,3 +126,27 @@ python3 server/relay.py --new-token            # 접속 암호(64자)를 새로 
 ```
 
 밖에서는 Cloudflare 터널의 서브도메인(기본 `https://api.sonic.pe.kr` → `http://localhost:8460`)으로 들어온다. 서버는 접속 암호의 SHA-256 해시만 보관하고, 앱은 암호를 기기의 보안 저장소(Android Keystore, Windows DPAPI)로 암호화해 둔다. 앱은 요청마다 접속 암호를 보내야 하고, 서버는 암호가 틀리면 401, 1분에 30번을 넘으면 429 로 막는다. Claude 는 도구 없이(파일·명령·웹 접근 불가) 빈 폴더에서 글만 쓴다. 서비스로 띄우는 예시는 `server/cloud-note-ai.service`.
+
+## 업데이트와 오류 접수 (Spark 공통 규칙)
+
+Spark `~/workspace/_template/PROCESS.md` 의 「공통 앱 업데이트」와 「공통 오류 접수」를 따른다. 상세는 `_template/guides/APP-UPDATE.md`, portal `docs/07-ops/FIX-SONIC.md`.
+
+### 업데이트 (update.sonic.pe.kr)
+- 주소는 코드에 고정이고 화면에 주소 칸이 없다. 앱 id 는 Android `cloudnote`, Windows `cloudnote-pc`.
+- 켤 때 한 번 확인하고(닿지 않으면 조용히 넘어감) 새 버전이 있으면 알림 창과 띠로 알린다. 받은 파일의 SHA-256 이 맞을 때만 설치한다.
+- Android 는 「이 출처 허용」이 꺼져 있으면 내려받기 전에 안내하고 설정으로 보낸다. 삼성 폰은 「자동 차단」 안내도 띄운다.
+
+### 오류 접수 (fix.sonic.pe.kr, 계약 v3)
+- 예상 못 한 오류(화면 오류, 앱이 죽은 기록)와 PDF 불러오기·업데이트 설치 실패를 기기에 보관했다가 다음 실행 때 보낸다. 노트 내용은 넣지 않는다.
+- 기기마다 키 쌍을 만든다. 비밀키는 Android Keystore, Windows 키 저장소(CNG) 밖으로 나가지 않는다. 앱에는 CA 인증서(공개)만 들어 있다.
+- 코드: `app/js/fix.js`(등록 요청서, 받은 인증서 확인, 서명한 신고), `FixPlugin.java`·`main.rs` 의 `fixkey`(공개키 알려 주기와 서명만).
+- `build-spark.sh` 가 CA 인증서를 `app/fix-ca.json`(git 제외)에 넣는다. 없으면 앱은 오류를 보관만 한다. GitHub Actions 빌드에는 들어가지 않는다.
+- 서버에 앱 등록(한 번, Prod DB 쓰기라 사용자 승인 필요): `cd ~/Prod/spark-fix && APP_ENV=prod .venv/bin/python tools/fix_certs.py app-add cloudnote` 와 `cloudnote-pc`.
+
+### 게시
+`publish_app.py` 를 직접 부르지 않고 `tools/release.sh` 를 쓴다. 빌드하고, 회귀 검사(`tools/regress/`: 도형 보정, 화면, 오류 접수)와 빌드 결과 검사(버전, prod CA 포함, 포털보다 큰 versionCode)를 통과할 때만 게시한 뒤 `update:true` 와 sha256 을 확인한다.
+
+```bash
+tools/release.sh --dry                 # 게시 없이 빌드와 검사만
+tools/release.sh --notes '변경 내용'    # 사용자가 게시를 승인했을 때
+```

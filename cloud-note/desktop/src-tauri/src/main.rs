@@ -470,6 +470,119 @@ fn save_file(app: tauri::AppHandle, name: String, b64: String) -> Result<String,
     Ok(path.to_string_lossy().into_owned())
 }
 
+// ---------- 오류 접수용 기기 키 ----------
+// 키 쌍은 Windows 키 저장소(CNG, 이 계정)에 내보낼 수 없게 만든다. 화면 쪽(fix.js)이 등록 요청서와 신고를 만들고,
+// 여기서는 공개키를 알려 주고 서명만 한다.
+#[cfg(windows)]
+mod fixkey {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Security::Cryptography::*;
+
+    const NAME: PCWSTR = w!("SparkFix-cloudnote-pc");
+
+    pub struct Key(NCRYPT_KEY_HANDLE);
+    impl Drop for Key {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = NCryptFreeObject(NCRYPT_HANDLE(self.0 .0));
+            }
+        }
+    }
+
+    // 키를 연다. 없으면 create 일 때 새로 만든다(내보내기 정책을 주지 않으면 꺼낼 수 없는 키가 된다).
+    pub fn open(reset: bool, create: bool) -> Result<Key, String> {
+        unsafe {
+            let mut prov = NCRYPT_PROV_HANDLE::default();
+            NCryptOpenStorageProvider(&mut prov, MS_KEY_STORAGE_PROVIDER, 0).map_err(|e| e.to_string())?;
+            let mut key = NCRYPT_KEY_HANDLE::default();
+            let mut found = NCryptOpenKey(prov, &mut key, NAME, CERT_KEY_SPEC(0), NCRYPT_SILENT_FLAG).is_ok();
+            if found && reset {
+                let _ = NCryptDeleteKey(key, 0); // 지우면 핸들도 함께 닫힌다
+                found = false;
+            }
+            let r = if found {
+                Ok(())
+            } else if create {
+                NCryptCreatePersistedKey(prov, &mut key, BCRYPT_ECDSA_P256_ALGORITHM, NAME, CERT_KEY_SPEC(0), NCRYPT_FLAGS(0)).and_then(|_| NCryptFinalizeKey(key, NCRYPT_SILENT_FLAG)).map_err(|e| e.to_string())
+            } else {
+                Err("키가 없습니다.".to_string())
+            };
+            let _ = NCryptFreeObject(NCRYPT_HANDLE(prov.0));
+            r.map(|_| Key(key))
+        }
+    }
+
+    // 공개키: 04 ‖ X ‖ Y (65바이트)
+    pub fn public(key: &Key) -> Result<Vec<u8>, String> {
+        let mut blob = [0u8; 72]; // 머리 8바이트(종류, 길이) + X 32 + Y 32
+        let mut n = 0u32;
+        unsafe { NCryptExportKey(key.0, None, BCRYPT_ECCPUBLIC_BLOB, None, Some(&mut blob), &mut n, NCRYPT_FLAGS(0)) }.map_err(|e| e.to_string())?;
+        if n != 72 {
+            return Err("공개키 형식이 다릅니다.".into());
+        }
+        let mut out = vec![4u8];
+        out.extend_from_slice(&blob[8..]);
+        Ok(out)
+    }
+
+    // SHA-256 값에 ECDSA 서명: r ‖ s (64바이트)
+    pub fn sign(key: &Key, hash: &[u8]) -> Result<Vec<u8>, String> {
+        let mut sig = [0u8; 64];
+        let mut n = 0u32;
+        unsafe { NCryptSignHash(key.0, None, hash, Some(&mut sig), &mut n, NCRYPT_SILENT_FLAG) }.map_err(|e| e.to_string())?;
+        if n != 64 {
+            return Err("서명 형식이 다릅니다.".into());
+        }
+        Ok(sig.to_vec())
+    }
+}
+
+#[tauri::command]
+fn fix_key(reset: bool) -> Result<String, String> {
+    #[cfg(windows)]
+    return Ok(base64::engine::general_purpose::STANDARD.encode(fixkey::public(&fixkey::open(reset, true)?)?));
+    #[cfg(not(windows))]
+    {
+        let _ = reset;
+        Err("이 운영체제에서는 쓸 수 없습니다.".into())
+    }
+}
+
+#[tauri::command]
+fn fix_sign(data: String) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        use sha2::{Digest, Sha256};
+        let raw = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| e.to_string())?;
+        let sig = fixkey::sign(&fixkey::open(false, false)?, &Sha256::digest(&raw))?;
+        return Ok(base64::engine::general_purpose::STANDARD.encode(sig));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = data;
+        Err("이 운영체제에서는 쓸 수 없습니다.".into())
+    }
+}
+
+// 프로그램이 예상 못 한 오류로 죽을 때 남긴 기록. 다음 실행 때 화면 쪽이 읽어 신고에 넣는다(읽으면 지운다).
+fn crash_file() -> std::path::PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join("com.sparkhub.cloudnote").join("fix-crash.txt")
+}
+
+#[tauri::command]
+fn fix_crash() -> String {
+    let f = crash_file();
+    let text = std::fs::read_to_string(&f).unwrap_or_default();
+    let _ = std::fs::remove_file(&f);
+    text
+}
+
+#[tauri::command]
+fn fix_info() -> serde_json::Value {
+    serde_json::json!({ "os": format!("Windows ({})", std::env::consts::ARCH), "machine": std::env::var("COMPUTERNAME").unwrap_or_default() })
+}
+
 // ---------- 업데이트 ----------
 // 포털에 최신 버전을 묻고, 새 설치 파일을 받아 SHA-256을 확인한 뒤 실행한다. 주소는 고정이다.
 const UPDATE_HOST: &str = "update.sonic.pe.kr";
@@ -488,7 +601,9 @@ fn update_agent(secs: u64) -> ureq::Agent {
 fn fetch_latest() -> Result<serde_json::Value, String> {
     let cur = version_code(env!("CARGO_PKG_VERSION"));
     let url = format!("https://{UPDATE_HOST}/api/apps/{UPDATE_APP_ID}/latest?current={cur}");
-    let resp = update_agent(10).get(&url).call().map_err(|_| "업데이트 서버에 연결하지 못했습니다.".to_string())?;
+    // 확인은 짧게 기다린다(연결 4초, 읽기 6초). 닿지 않으면 화면 쪽이 조용히 넘어간다.
+    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(4)).timeout_read(Duration::from_secs(6)).try_proxy_from_env(true).build();
+    let resp = agent.get(&url).call().map_err(|_| "업데이트 서버에 연결하지 못했습니다.".to_string())?;
     let mut v: serde_json::Value = serde_json::from_reader(resp.into_reader().take(1024 * 1024)).map_err(|e| e.to_string())?;
     let newer = v["versionCode"].as_u64().unwrap_or(0) > cur;
     // 서버가 update: true 라고 해도 버전이 실제로 더 높을 때만 업데이트로 본다.
@@ -549,8 +664,15 @@ fn update_install(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let f = crash_file();
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&f, format!("panic: {info}"));
+    }));
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![http, sftp, open_url, google_login, ink_ready, ink_recognize, save_file, secret_seal, secret_open, update_info, update_check, update_install])
+        .invoke_handler(tauri::generate_handler![http, sftp, open_url, google_login, ink_ready, ink_recognize, save_file, secret_seal, secret_open, fix_key, fix_sign, fix_crash, fix_info, update_info, update_check, update_install])
         .run(tauri::generate_context!())
         .expect("앱을 시작하지 못했습니다");
 }

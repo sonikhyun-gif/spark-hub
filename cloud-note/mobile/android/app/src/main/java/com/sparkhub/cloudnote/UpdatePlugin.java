@@ -77,6 +77,8 @@ public class UpdatePlugin extends Plugin {
             r.put("versionName", pkg().versionName);
             r.put("versionCode", versionCode());
             r.put("samsung", "samsung".equalsIgnoreCase(Build.MANUFACTURER));
+            // 「이 출처 허용」이 꺼져 있으면 내려받기 전에 안내하고 설정으로 보낸다.
+            r.put("canInstall", Build.VERSION.SDK_INT < 26 || getContext().getPackageManager().canRequestPackageInstalls());
             call.resolve(r);
         } catch (Exception e) {
             call.reject(String.valueOf(e.getMessage()));
@@ -221,6 +223,20 @@ public class UpdatePlugin extends Plugin {
                 call.reject(String.valueOf(e.getMessage()));
             }
         });
+    }
+
+    /** 이 앱이 받은 업데이트를 설치할 수 있게 「이 출처 허용」 설정 화면을 연다. */
+    @PluginMethod
+    public void openInstallSources(PluginCall call) {
+        try {
+            Intent s = Build.VERSION.SDK_INT >= 26
+                ? new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + getContext().getPackageName()))
+                : new Intent(Settings.ACTION_SECURITY_SETTINGS);
+            getActivity().startActivity(s);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("설정을 열 수 없습니다.");
+        }
     }
 
     /** 삼성 「자동 차단」을 끌 수 있게 보안 및 개인정보 보호 화면을 연다. 지원하는 기기에서는 그 항목을 강조한다. */

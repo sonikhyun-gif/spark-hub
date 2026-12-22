@@ -7,6 +7,7 @@ import { platform, openUrl, update, inkText, shareText } from './bridge.js';
 import { ZoomPad } from './zoom.js';
 import { picking, pickFile, addImage, addAttachment, importPdf, hydrate, saveAttachment, exportImage, printNote, renderNote } from './files.js';
 import { handAvailable, handReady, recognize, inkSig, groupLines } from './hand.js';
+import { fixStart, reportError } from './fix.js';
 import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines, readHandImage, sealAiToken, aiTokenSaved } from './ai.js';
 
 const $ = s => document.querySelector(s);
@@ -837,7 +838,7 @@ $('#btn-pdf').addEventListener('click', async () => {
     if (!titleEl.value) titleEl.value = f.name.replace(/\.pdf$/i, '');
     markDirty(); await renderPages();
     toast(`PDF ${pages.length}쪽을 넣었습니다. 손글씨 도구로 그 위에 쓸 수 있습니다.`, 5000);
-  } catch (e) { console.error(e); toast('PDF를 불러오지 못했습니다: ' + e.message, 6000); }
+  } catch (e) { console.error(e); toast('PDF를 불러오지 못했습니다: ' + e.message, 6000); reportError('pdf-import', e); }
 });
 // 그림을 누르면 크기를 바꾸고, 첨부를 누르면 기기에 저장한다.
 text.addEventListener('click', async e => {
@@ -1301,20 +1302,35 @@ async function autoBlockerGuide(head) {
   if (r !== 'ok') return false;
   try { await update.openSecuritySettings(); } catch (e) { toast(e.message); return false; }
   // 설정에서 돌아오면 바로 이어서 설치할지 묻는다.
+  await backToApp();
+  return confirmBox('자동 차단을 껐으면 업데이트를 설치할까요?', '업데이트');
+}
+// 돌아올 때까지(화면이 다시 보일 때까지) 기다린다.
+const backToApp = async () => {
   await new Promise(res => { const f = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', f); res(); } }; document.addEventListener('visibilitychange', f); });
   await new Promise(res => setTimeout(res, 300));
-  return confirmBox('자동 차단을 껐으면 업데이트를 설치할까요?', '업데이트');
+};
+// 「이 출처 허용」이 꺼져 있으면 내려받기 전에 알리고 설정 화면으로 보낸다. 돌아오면 이어서 진행한다.
+async function installSourceGuide() {
+  let i; try { i = await update.info(); } catch { return true; }
+  if (i.canInstall !== false) return true;
+  if (!await confirmBox('이 앱이 업데이트를 설치하려면 허용이 필요합니다.\n설정 화면에서 「이 출처 허용」을 켠 뒤 돌아와 주세요.', '설정 열기')) return false;
+  try { await update.openInstallSources(); } catch (e) { toast(e.message); return false; }
+  await backToApp();
+  try { if ((await update.info()).canInstall === false) { toast('허용하지 않아 업데이트를 멈췄습니다.', 5000); return false; } } catch { /* 모르면 진행 */ }
+  return true;
 }
 async function runUpdate() {
   if (updating) return;
   updating = true;
   try {
+    if (!await installSourceGuide()) return;
     if (samsung && !await autoBlockerGuide('업데이트 전에 확인해 주세요.')) return;
     await flush();
     toast('업데이트를 내려받는 중…', 60000);
     await update.install();
     if (platform === 'mobile') toast('설치 화면이 뜨면 "업데이트"를 눌러 주세요.', 6000);
-  } catch (e) { toast('업데이트 실패: ' + e.message, 6000); }
+  } catch (e) { toast('업데이트 실패: ' + e.message, 6000); if (!/연결|네트워크/.test(e.message)) reportError('update', e); }
   finally { updating = false; }
 }
 function showUpdate(r) {
@@ -1354,6 +1370,7 @@ if (update) {
   $('#btn-update-security').addEventListener('click', () => update.openSecuritySettings().catch(e => toast(e.message)));
   addEventListener('appInstallFailed', async ev => {
     const m = ev.message || '';
+    reportError('update-install', new Error(m || '설치 실패'));
     if (samsung) { if (await autoBlockerGuide('업데이트를 설치하지 못했습니다. ' + m)) runUpdate(); }
     else toast('업데이트를 설치하지 못했습니다: ' + m, 6000);
   });
@@ -1366,3 +1383,4 @@ await loadList();
 if (!narrow() && notes[0]) openNote(notes[0].id);
 syncNow();
 startupUpdateCheck();
+fixStart();

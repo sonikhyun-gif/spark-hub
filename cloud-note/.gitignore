@@ -4,3 +4,4 @@ desktop/src-tauri/gen/
 .buildenv/
 dist/
 server/data/
+app/fix-ca.json

@@ -72,6 +72,23 @@ build_windows() {
   cd "$ROOT"
 }
 
+# 오류 접수(fix.sonic.pe.kr) CA 인증서를 앱에 넣는다. 공개값이다. 없으면 앱은 오류를 보관만 하고 보내지 않는다.
+# 배포 빌드는 prod CA(기본), dev 시험 빌드는 FIX_CA_DIR=~/workspace/spark-fix/data/state/ca 로 한다.
+write_fix_ca() {
+  local tool=$HOME/workspace/spark-fix der=${FIX_CA_CERT:-}
+  if [ -z "$der" ] && [ -x "$tool/.venv/bin/python" ]; then
+    der=$("$tool/.venv/bin/python" "$tool/tools/fix_certs.py" --ca-dir "${FIX_CA_DIR:-$HOME/.config/spark-fix/ca}" ca-show --der-b64 2>/dev/null || true)
+  fi
+  if [ -n "$der" ]; then
+    printf '{"der":"%s"}\n' "$der" > "$ROOT/app/fix-ca.json"
+    echo "오류 접수 CA: 넣음"
+  else
+    rm -f "$ROOT/app/fix-ca.json"
+    echo "오류 접수 CA: 없음 (이 빌드는 오류를 보내지 않는다)"
+  fi
+}
+write_fix_ca
+
 case $WHAT in
   android) build_android ;;
   windows) build_windows ;;

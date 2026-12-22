@@ -48,6 +48,7 @@ export const update = tauri || cap ? {
   check: () => upd('check'),
   install: () => upd('install'),
   openSecuritySettings: () => cap ? upd('openSecuritySettings') : Promise.resolve(),
+  openInstallSources: () => cap ? upd('openInstallSources') : Promise.resolve(),
   biometric: cap ? () => upd('biometric') : null,   // 지문·얼굴 확인 (Android)
 } : null;
 
@@ -103,4 +104,17 @@ export const secret = tauri ? {
 } : cap ? {
   seal: text => cap.nativePromise('CloudBridge', 'seal', { text }).then(r => r.data).catch(e => { throw msg(e); }),
   open: data => cap.nativePromise('CloudBridge', 'open', { data }).then(r => r.text).catch(e => { throw msg(e); }),
+} : null;
+
+// 오류 접수용 기기 키 (Android Keystore, Windows CNG). 비밀키는 꺼낼 수 없고 서명만 시킨다. 값은 모두 base64.
+export const fixKey = tauri ? {
+  pub: reset => tauri.invoke('fix_key', { reset: !!reset }),            // 공개키 65바이트(04‖X‖Y). 없으면 만든다
+  sign: data => tauri.invoke('fix_sign', { data }),                     // SHA-256 + ECDSA 서명, r‖s 64바이트
+  crash: () => tauri.invoke('fix_crash'),                               // 지난 실행이 죽으며 남긴 기록(읽으면 지운다)
+  info: () => tauri.invoke('fix_info'),                                 // { os, machine }
+} : cap ? {
+  pub: reset => cap.nativePromise('Fix', 'key', { reset: !!reset }).then(r => r.pub),
+  sign: data => cap.nativePromise('Fix', 'sign', { data }).then(r => r.sig),
+  crash: () => cap.nativePromise('Fix', 'crash', {}).then(r => r.text),
+  info: () => cap.nativePromise('Fix', 'info', {}),
 } : null;
