@@ -89,6 +89,19 @@ export const phoneAi = cap ? {
   download: () => pcall('download').catch(() => {}),
   generate: prompt => pcall('generate', { prompt }).then(r => r.text).catch(e => { throw msg(e); }),
 } : null;
+// 녹음과 받아쓰기 (Android). 녹음은 화면과 따로 도는 서비스가 하고, 화면은 poll 로 상태와 새 문장을 읽어 간다.
+const rcall = (cmd, req = {}) => cap.nativePromise('Recorder', cmd, req).catch(e => { throw msg(e); });
+export const recorder = cap ? {
+  start: req => rcall('start', req),                       // { id, noteId, subId, lang }
+  poll: from => rcall('poll', { from }),                   // { running, ms, silenced, engine, note, partial, segs }
+  stop: () => rcall('stop'),
+  pending: () => rcall('pending').then(r => r.list || []), // 끝났지만 아직 노트에 옮기지 않은 녹음
+  ack: id => rcall('ack', { id }),
+  file: id => rcall('file', { id }).then(r => r.exists ? { ...r, url: cap.convertFileSrc(r.path) } : null),
+  read: (id, offset, len) => rcall('read', { id, offset, len }).then(r => r.b64),   // 녹음 파일의 한 부분(base64)
+  share: (id, title) => rcall('share', { id, title }),
+  remove: id => rcall('remove', { id }),
+} : null;
 // 글을 다른 앱(Claude, Gemini, ChatGPT 등)으로 넘긴다. 휴대폰은 공유 창을 띄우고, 그 밖은 복사해 둔다. 'shared' | 'copied'
 export async function shareText(title, text) {
   if (cap) { try { await pcall('share', { title, text }); return 'shared'; } catch (e) { throw msg(e); } }

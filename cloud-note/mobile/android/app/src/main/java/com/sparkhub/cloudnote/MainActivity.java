@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(InkPlugin.class);
         registerPlugin(PhoneAiPlugin.class);
         registerPlugin(FixPlugin.class);
+        registerPlugin(RecorderPlugin.class);
         FixPlugin.watchCrashes(getApplicationContext());
         super.onCreate(savedInstanceState);
     }

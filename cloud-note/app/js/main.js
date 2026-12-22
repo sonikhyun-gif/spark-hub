@@ -1,14 +1,15 @@
-import { getNote, getFile, saveLocal, newId, loadSettings, saveSettings, listVersions, addVersion, dropVersions, loadSummaries, allSummaries, plain, getThumb, putThumb } from './store.js';
+import { getNote, getFile, saveLocal, newId, loadSettings, saveSettings, listVersions, addVersion, dropVersions, loadSummaries, allSummaries, subsOf, plain, getThumb, putThumb } from './store.js';
 import { Ink, PAGE_W, COLOR_ROWS, HL_COLORS, TOOLS, TOOL_ICONS, TEXT_FONT, inkBottom, drawStroke, sampleStroke } from './ink.js';
 import { onSync, syncNow, scheduleSync, setBeforeSync } from './sync.js';
 import { driveBegin, drivePoll, driveLoginMobile, driveLoginPc, driveConnected, driveDisconnect, builtinClient, sftpRun } from './cloud.js';
 import { sendToNotion, notionTest } from './notion.js';
-import { platform, openUrl, update, inkText, shareText } from './bridge.js';
+import { platform, openUrl, update, inkText, shareText, recorder } from './bridge.js';
 import { ZoomPad } from './zoom.js';
 import { picking, pickFile, addImage, addAttachment, importPdf, hydrate, saveAttachment, exportImage, printNote, renderNote } from './files.js';
 import { handAvailable, handReady, recognize, inkSig, groupLines } from './hand.js';
 import { fixStart, reportError } from './fix.js';
-import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines, readHandImage, sealAiToken, aiTokenSaved } from './ai.js';
+import { localAudio, downloadAudio, dropAudio } from './audio.js';
+import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines, readHandImage, makeMinutes, sealAiToken, aiTokenSaved } from './ai.js';
 
 const $ = s => document.querySelector(s);
 const app = $('#app'), list = $('#list'), titleEl = $('#title'), text = $('#text'), scroll = $('#scroll'), wrap = $('#wrap'), paper = $('#paper');
@@ -73,16 +74,22 @@ const narrow = () => matchMedia('(max-width:720px)').matches;
 // ---------- 노트 목록 ----------
 // notes 는 노트 전체가 아니라 목록용 요약이다 (제목, 첫 줄, 폴더, 태그, 검색용 글 등). 전체가 필요하면 getNote 로 읽는다.
 async function loadList() {
-  const all = allSummaries().filter(n => !n.deleted);
+  // 딸린 노트(전사·회의록)는 목록에 내지 않는다. 원래 노트가 완전히 지워졌으면 함께 지운다.
+  const every = allSummaries(), gone = new Set(every.filter(n => n.deleted).map(n => n.id));
+  for (const n of every) if (n.parent && !n.deleted && gone.has(n.parent)) await purge(n);
+  const top = () => allSummaries().filter(n => !n.deleted && !n.parent);
+  const all = top();
   // 휴지통에 넣은 지 30일이 지난 노트는 완전히 지운다.
   let purged = false;
   for (const n of all) if (n.trashed && Date.now() - n.trashed > TRASH_DAYS * 864e5) { await purge(n); purged = true; }
-  notes = (purged ? allSummaries().filter(n => !n.deleted) : all).sort((a, b) => b.updatedAt - a.updatedAt);
+  notes = (purged ? top() : all).sort((a, b) => b.updatedAt - a.updatedAt);
   renderViews(); renderList();
 }
 const TRASH_DAYS = 30;
 // 완전 삭제: 내용은 비우고 "지워졌다"는 표시만 남겨 다른 기기에서도 지워지게 한다.
 async function purge(n) {
+  for (const c of subsOf(n.id)) await purge(c);
+  if (n.rec?.id) { dropAudio(n.rec.id); recorder?.remove(n.rec.id).catch(() => {}); }
   await saveLocal({ id: n.id, deleted: true, title: '', html: '', strokes: [], createdAt: n.createdAt, updatedAt: Date.now() }, { touch: false });
   await dropVersions(n.id);
   scheduleSync(500);
@@ -270,6 +277,8 @@ function show(note) {
   app.classList.add('editing');
   if (narrow() && !history.state?.ed) history.pushState({ ed: 1 }, '');
   scroll.scrollTop = 0;
+  if (sub && sub.parent !== note.id) closeSub();
+  renderSubs();
   layout(); renderList();
 }
 async function openNote(id) {
@@ -285,6 +294,7 @@ async function newNote() {
   if (mode === 'text') titleEl.focus();
 }
 function closeEditor() {
+  closeSub();
   cur = null; $('#editor').hidden = true; $('#empty').hidden = false;
   app.classList.remove('editing'); renderList();
 }
@@ -332,7 +342,7 @@ async function flush() {
 // 글자 영역의 내용이 조금이라도 바뀌면 표시해 둔다.
 let textDirty = true;
 new MutationObserver(() => { textDirty = true; }).observe(text, { subtree: true, childList: true, characterData: true, attributes: true });
-setBeforeSync(flush);
+setBeforeSync(async () => { await flush(); await flushSub(); });
 
 titleEl.addEventListener('input', markDirty);
 $('#folder').addEventListener('input', markDirty); $('#tags').addEventListener('input', markDirty);
@@ -1150,13 +1160,229 @@ $('#ai-replace').addEventListener('click', () => {
   markDirty(); layout(); toast('고른 글을 바꿨습니다. 실행 취소로 되돌릴 수 있습니다.', 4000);
 });
 
+// ---------- 딸린 노트 (전사 · 회의록) ----------
+// 노트에 parent(원래 노트 id)와 kind 가 적힌 노트다. 목록에는 나오지 않고, 원래 노트를 열면 위쪽 줄에서 골라 아래 칸에서 본다.
+const subsBox = $('#subs'), subPanel = $('#sub-panel'), subText = $('#sub-text'), subAudio = $('#sub-audio');
+const KIND = { transcript: '전사', minutes: '회의록' };
+let sub = null, subDirty = false, subTimer = 0;
+const stamp = t => new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const fmtMs = ms => { const x = Math.floor(ms / 1000); return (x >= 3600 ? Math.floor(x / 3600) + ':' : '') + String(Math.floor(x % 3600 / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0'); };
+function renderSubs() {
+  const items = cur ? subsOf(cur.id) : [];
+  subsBox.hidden = !items.length;
+  subsBox.replaceChildren(...items.map(n => {
+    const b = document.createElement('button'); b.type = 'button'; b.dataset.id = n.id;
+    if (live?.subId === n.id) b.append(Object.assign(document.createElement('i'), { className: 'rec-dot' }));
+    b.append(`${KIND[n.kind] || '노트'} · ${stamp(n.createdAt)}`);
+    b.classList.toggle('on', sub?.id === n.id);
+    return b;
+  }));
+}
+subsBox.addEventListener('click', e => { const b = e.target.closest('button'); if (b) sub?.id === b.dataset.id ? closeSub() : openSub(b.dataset.id); });
+function showSub(n) {
+  sub = n; subDirty = false;
+  const recording = live?.subId === n.id;
+  $('#sub-title').textContent = n.title || KIND[n.kind] || '딸린 노트';
+  subText.contentEditable = recording ? 'false' : 'true';
+  subText.dataset.empty = recording ? '말하면 여기에 받아쓴 글이 적힙니다. 위 노트에는 계속 필기할 수 있습니다.' : n.kind === 'transcript' ? '받아쓴 내용이 없습니다.' : '';
+  subText.replaceChildren(sanitize(recording ? segsHtml(live.segs) : n.html));
+  $('#sub-partial').hidden = true;
+  $('#sub-minutes').hidden = n.kind !== 'transcript' || recording;
+  $('#sub-del').hidden = recording;
+  $('#sub-share').hidden = true; $('#sub-fetch').hidden = true; clearAudio();
+  if (n.rec?.id && !recording) localAudio(n.rec).then(a => { if (sub === n) playAudio(n, a); }).catch(() => {});
+  subPanel.hidden = false;
+  renderSubs(); layout();
+  if (recording) subText.scrollTop = subText.scrollHeight;
+}
+async function openSub(id) {
+  await flushSub();
+  const n = await getNote(id);
+  if (!n || n.deleted) { renderSubs(); return; }
+  showSub(n);
+}
+function closeSub() {
+  if (!sub) return;
+  flushSub();
+  sub = null; subPanel.hidden = true; clearAudio();
+  renderSubs(); layout();
+}
+async function flushSub() {
+  clearTimeout(subTimer);
+  if (!sub || !subDirty) return;
+  subDirty = false;
+  sub.html = subText.textContent.trim() ? subText.innerHTML : '';
+  await saveLocal(sub);
+  scheduleSync();
+}
+// 녹음 듣기: 녹음한 휴대폰은 자기 파일을, 다른 기기는 클라우드에서 받아 둔 것을 튼다.
+let audioUrl = '';
+function clearAudio() {
+  subAudio.pause(); subAudio.removeAttribute('src'); subAudio.hidden = true;
+  if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = ''; }
+}
+function playAudio(n, a) {
+  const fetchBtn = $('#sub-fetch');
+  if (a) {
+    clearAudio(); if (!a.native) audioUrl = a.url;
+    subAudio.src = a.url; subAudio.hidden = false; fetchBtn.hidden = true; $('#sub-share').hidden = !a.native;
+    return;
+  }
+  fetchBtn.hidden = false; fetchBtn.disabled = !n.rec.parts;
+  fetchBtn.textContent = n.rec.parts ? `녹음 받기 (${(n.rec.size / 1048576).toFixed(1)}MB)` : '녹음 파일이 아직 클라우드에 없습니다';
+}
+$('#sub-fetch').addEventListener('click', async () => {
+  const n = sub, b = $('#sub-fetch'); if (!n?.rec?.parts) return;
+  b.disabled = true;
+  try {
+    const a = await downloadAudio(n.rec, (i, total) => { b.textContent = `받는 중 ${i}/${total}`; });
+    if (sub === n) playAudio(n, a);
+  } catch (e) { toast(e.message, 7000); if (sub === n) playAudio(n, null); }
+});
+subText.addEventListener('input', () => { if (!sub || live?.subId === sub.id) return; subDirty = true; clearTimeout(subTimer); subTimer = setTimeout(flushSub, 800); });
+$('#sub-close').addEventListener('click', closeSub);
+$('#sub-del').addEventListener('click', async () => {
+  if (!sub) return;
+  const n = sub, hasRec = n.kind === 'transcript' && n.rec?.id;
+  if (!await confirmBox(`이 ${KIND[n.kind] || '노트'} 노트를 지울까요?` + (hasRec ? '\n이 기기에 있는 녹음 파일도 함께 지웁니다.' : '') + '\n되돌릴 수 없습니다.', '삭제')) return;
+  subDirty = false; closeSub();
+  await purge(n); await loadList(); renderSubs();
+});
+$('#sub-share').addEventListener('click', () => { if (sub?.rec?.id) recorder.share(sub.rec.id, sub.title || '녹음').catch(e => toast(e.message, 5000)); });
+$('#sub-minutes').addEventListener('click', async () => { if (!sub) return; await flushSub(); minutesFor(sub.id); });
+
+// ---------- 녹음하면서 받아쓰기 (Android) ----------
+// 받아쓴 글은 쓰고 있던 노트가 아니라 그 노트에 딸린 전사 노트에 적힌다. 녹음이 끝나면 전사를 AI가 회의록 노트로 정리한다.
+// 녹음은 화면과 따로 도는 서비스가 한다. 화면은 0.7초마다 상태와 새 문장을 읽어 오고, 화면이 닫혀 있던 동안의 문장도 다시 열면 따라잡는다.
+let live = null;   // { id, noteId, subId, segs:[{t,x}], saved }
+let recTimer = 0, liveSaveAt = 0;
+const recBar = $('#rec-bar');
+const segsHtml = segs => segs.map(g => `<div>[${fmtMs(g.t)}] ${esc(g.x)}</div>`).join('');
+$('#btn-rec').hidden = !recorder;
+async function startRec() {
+  if (!recorder || !cur) return;
+  if (live) { toast('이미 녹음 중입니다. 위의 「녹음 끝내기」로 먼저 끝내 주세요.', 4000); return; }
+  dirty = true; await flush();   // 아직 저장한 적 없는 새 노트도 딸린 노트가 붙을 수 있게 저장해 둔다
+  const parent = cur, now = Date.now();
+  const t = { id: newId(), parent: parent.id, kind: 'transcript', title: '전사 ' + stamp(now), html: '', strokes: [], createdAt: now, updatedAt: now, rec: { id: newId(), at: now } };
+  try { await recorder.start({ id: t.rec.id, noteId: parent.id, subId: t.id, lang: loadSettings().recLang || 'ko-KR' }); }
+  catch (e) { toast(e.message, 6000); return; }
+  await saveLocal(t);
+  live = { id: t.rec.id, noteId: parent.id, subId: t.id, segs: [], saved: 0 };
+  $('#btn-rec').disabled = true;
+  if (cur === parent) showSub(t);
+  pollRec();
+}
+$('#btn-rec').addEventListener('click', startRec);
+async function pollRec() {
+  clearTimeout(recTimer);
+  if (!live) return;
+  let r;
+  try { r = await recorder.poll(live.segs.length); } catch { recTimer = setTimeout(pollRec, 1500); return; }
+  if (!live) return;
+  if (!r.running || r.id !== live.id) {   // 알림의 「녹음 끝내기」를 눌렀거나 녹음이 스스로 끝났다
+    if (r.error) toast(r.error, 6000);
+    await collectRecs(); return;
+  }
+  if (r.segs?.length) live.segs.push(...r.segs);
+  const here = sub?.id === live.subId;
+  if (here) {
+    const near = subText.scrollHeight - subText.scrollTop - subText.clientHeight < 80;
+    if (r.segs?.length) subText.append(sanitize(segsHtml(r.segs)));
+    const p = $('#sub-partial'); p.textContent = r.partial || ''; p.hidden = !r.partial;
+    if (near) subText.scrollTop = subText.scrollHeight;
+  }
+  recBar.hidden = false; recBar.classList.toggle('quiet', !!r.silenced);
+  $('#rec-time').textContent = fmtMs(r.ms);
+  $('#rec-live').textContent = r.silenced ? '통화 중이라 소리가 담기지 않습니다. 통화가 끝나면 이어집니다.'
+    : r.engine === 'starting' ? '받아쓰기 준비 중…'
+    : r.engine === 'downloading' ? '받아쓰기 모델을 받는 중… 녹음은 되고 있습니다.'
+    : r.engine === 'none' ? '받아쓰기를 쓸 수 없어 녹음만 합니다. ' + (r.note || '')
+    : r.partial || live.segs.at(-1)?.x || '듣는 중…';
+  // 받아쓴 글은 5초마다 전사 노트에 적는다.
+  if (live.segs.length > live.saved && Date.now() - liveSaveAt > 5000) {
+    liveSaveAt = Date.now(); live.saved = live.segs.length;
+    const n = await getNote(live.subId);
+    if (n && live) { n.html = segsHtml(live.segs); n.rec = { ...n.rec, ms: r.ms }; await saveLocal(n); scheduleSync(); }
+  }
+  recTimer = setTimeout(pollRec, 700);
+}
+$('#rec-open').addEventListener('click', async () => { if (!live) return; const l = live; await openNote(l.noteId); if (cur?.id === l.noteId) openSub(l.subId); });
+$('#rec-stop').addEventListener('click', async () => {
+  if (!live) return;
+  const b = $('#rec-stop'); b.disabled = true; $('#rec-live').textContent = '녹음을 마무리하는 중…';
+  clearTimeout(recTimer);
+  try { await recorder.stop(); } catch (e) { toast(e.message, 5000); }
+  b.disabled = false;
+  await collectRecs();
+});
+// 끝난 녹음의 받아쓴 글을 전사 노트에 옮겨 적는다. 앱이 꺼져 있던 동안 끝난 녹음도 여기서 되살린다.
+async function collectRecs() {
+  const was = live; live = null;
+  clearTimeout(recTimer); recBar.hidden = true; $('#btn-rec').disabled = false;
+  let list = [];
+  try { list = await recorder.pending(); } catch { /* 다음에 켤 때 다시 본다 */ }
+  const done = [];
+  for (const p of list) {
+    let n = p.subId ? await getNote(p.subId) : null;
+    if (!n || n.deleted) {
+      const par = p.noteId ? await getNote(p.noteId) : null;
+      if (!par || par.deleted) { await recorder.ack(p.id); continue; }
+      n = { id: p.subId || newId(), parent: p.noteId, kind: 'transcript', title: '전사 ' + stamp(p.at), html: '', strokes: [], createdAt: p.at, updatedAt: p.at };
+    }
+    n.html = segsHtml(p.segs); n.rec = { ...n.rec, id: p.id, at: n.rec?.at || p.at, ms: p.ms };
+    await saveLocal(n); await recorder.ack(p.id);
+    done.push(n);
+  }
+  if (done.length) scheduleSync(1000);
+  await loadList(); renderSubs();
+  const mine = was && done.find(n => n.rec.id === was.id);
+  if (sub && done.some(n => n.id === sub.id)) showSub(done.find(n => n.id === sub.id));
+  if (mine) minutesFor(mine.id);
+  else if (done.length) toast('지난 녹음에서 받아쓴 글을 전사 노트에 옮겼습니다.', 5000);
+  if (was && sub?.id === was.subId && !mine) { const n = await getNote(sub.id); if (n) showSub(n); }
+}
+// 전사 노트를 AI로 정리해 회의록 노트를 만든다. 원래 노트에 딸린 또 하나의 노트가 된다.
+const minutesBusy = new Set();
+function minutesHtml(out, t) {
+  const box = document.createElement('div');
+  box.append(Object.assign(document.createElement('div'), { textContent: new Date(t.rec?.at || t.createdAt).toLocaleString('ko-KR', { dateStyle: 'long', timeStyle: 'short' }) + (t.rec?.ms ? ` · 녹음 ${fmtMs(t.rec.ms)}` : '') }));
+  let ul = null;
+  for (const raw of out.split('\n')) {
+    const l = raw.trim(); if (!l) continue;
+    const h = l.match(/^#{1,3}\s*(.+)$/), li = l.match(/^[-*•]\s+(.+)$/);
+    if (h) { ul = null; box.append(Object.assign(document.createElement('h2'), { textContent: h[1].replace(/\*\*/g, '') })); }
+    else if (li) { if (!ul) { ul = document.createElement('ul'); box.append(ul); } ul.append(Object.assign(document.createElement('li'), { textContent: li[1].replace(/\*\*/g, '') })); }
+    else { ul = null; box.append(Object.assign(document.createElement('div'), { textContent: l.replace(/\*\*/g, '') })); }
+  }
+  return box.innerHTML;
+}
+async function minutesFor(id) {
+  if (minutesBusy.has(id)) { toast('이 전사의 회의록을 만들고 있습니다.'); return; }
+  const t = await getNote(id); if (!t) return;
+  const body = plain(t);
+  if (body.replace(/\[[\d:]+\]/g, '').replace(/\s/g, '').length < 20) { toast('받아쓴 내용이 거의 없어 회의록은 만들지 않았습니다.', 5000); return; }
+  minutesBusy.add(id);
+  toast('회의록을 만드는 중… 길면 1~2분 걸립니다.', 180000);
+  try {
+    const r = await makeMinutes(body, (i, n) => toast(`회의록을 만드는 중… (${i}/${n})`, 180000));
+    const now = Date.now();
+    const m = { id: newId(), parent: t.parent, kind: 'minutes', title: '회의록 ' + stamp(t.rec?.at || t.createdAt), html: minutesHtml(r.text, t), strokes: [], createdAt: now, updatedAt: now, src: t.id };
+    await saveLocal(m); scheduleSync(1000);
+    await loadList(); renderSubs();
+    if (cur?.id === t.parent) showSub(m);
+    toast(r.by === 'phone' ? '회의록을 만들었습니다. (폰 AI)' : '회의록을 만들었습니다.', 4000);
+  } catch (e) { toast('회의록을 만들지 못했습니다: ' + e.message + ' 전사 노트의 「회의록 만들기」로 다시 할 수 있습니다.', 9000); }
+  finally { minutesBusy.delete(id); }
+}
+
 // ---------- 동기화 상태 ----------
 const statusEl = $('#sync-status');
 onSync(async ev => {
   statusEl.classList.toggle('err', ev.state === 'error');
   statusEl.textContent = {
     off: '클라우드 미설정 · 이 기기에만 저장됩니다',
-    syncing: '동기화 중…',
+    syncing: ev.message || '동기화 중…',
     ok: '동기화됨 · ' + fmtDate(ev.at || Date.now()),
     error: '동기화 실패: ' + ev.message,
   }[ev.state];
@@ -1164,6 +1390,8 @@ onSync(async ev => {
   if (ev.files && cur) { hydrate(text).then(layout); renderPages(); }
   if (!ev.changed?.length) return;
   await loadList();
+  renderSubs();
+  if (sub && ev.changed.includes(sub.id) && !subDirty && live?.subId !== sub.id) { const n = await getNote(sub.id); if (!n || n.deleted) closeSub(); else showSub(n); }
   if (cur && ev.changed.includes(cur.id)) {
     const n = await getNote(cur.id);
     if (!n || n.deleted) { closeEditor(); toast('다른 기기에서 이 노트를 삭제했습니다.'); }
@@ -1172,7 +1400,7 @@ onSync(async ev => {
   }
 });
 statusEl.addEventListener('click', () => loadSettings().cloud ? syncNow() : openSettings());
-document.addEventListener('visibilitychange', () => { if (document.hidden) flush().then(() => syncNow()); else syncNow(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush().then(flushSub).then(() => syncNow()); else { syncNow(); if (live) pollRec(); } });
 addEventListener('online', () => syncNow());
 setInterval(() => { if (!document.hidden) syncNow(); }, 60000);
 
@@ -1384,3 +1612,8 @@ if (!narrow() && notes[0]) openNote(notes[0].id);
 syncNow();
 startupUpdateCheck();
 fixStart();
+// 앱이 다시 떴을 때 녹음이 돌고 있으면 이어서 보여 주고, 그사이 끝난 녹음이 있으면 전사 노트에 옮긴다.
+if (recorder) recorder.poll(0).then(r => {
+  if (r.running) { live = { id: r.id, noteId: r.noteId, subId: r.subId, segs: r.segs || [], saved: 0 }; $('#btn-rec').disabled = true; pollRec(); }
+  else collectRecs();
+}).catch(() => {});

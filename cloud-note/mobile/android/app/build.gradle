@@ -1,4 +1,5 @@
 apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
 
 def ksFile = file(System.getenv('CLOUDNOTE_KEYSTORE') ?: "${System.getProperty('user.home')}/.config/cloud-note/keystore.properties")
 def ks = new Properties()
@@ -11,8 +12,8 @@ android {
         applicationId "com.sparkhub.cloudnote"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 11
-        versionName "2.0"
+        versionCode 12
+        versionName "2.1"
         // 손글씨 인식 라이브러리가 기기 종류마다 10MB씩이라 요즘 휴대폰·태블릿이 쓰는 64비트 ARM만 넣는다.
         ndk { abiFilters 'arm64-v8a' }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -47,6 +48,9 @@ android {
     }
 }
 
+// Java 쪽(capacitor.build.gradle)과 같은 바이트코드 버전으로 맞춘다.
+android { kotlinOptions { jvmTarget = '17' } }
+
 repositories {
     flatDir{
         dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
@@ -64,6 +68,9 @@ dependencies {
     implementation 'com.google.mlkit:digital-ink-recognition:18.1.0'
     // 휴대폰 안의 AI(Gemini Nano). 모델은 기기(AICore)에 있어 앱 크기는 거의 늘지 않는다.
     implementation 'com.google.mlkit:genai-prompt:1.0.0'
+    // 휴대폰 안에서 도는 음성 인식(받아쓰기). 베타. 모델은 기기에 있거나 처음 쓸 때 받는다.
+    implementation 'com.google.mlkit:genai-speech-recognition:1.0.0-beta1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

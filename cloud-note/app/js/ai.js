@@ -46,13 +46,9 @@ export const sparkCheck = async ai => sparkReq({ url: (ai.url || AI_URL).replace
 // 폰 AI 상태: available | downloading | downloadable | unavailable | none(휴대폰이 아님)
 export const phoneAiStatus = () => phoneAi ? phoneAi.status() : Promise.resolve('none');
 
-// { text, by: 'phone' | 'spark' }
-export async function runAi(taskId, text) {
-  const task = TASKS.find(t => t.id === taskId), c = await conf();
-  text = (text || '').trim();
-  if (!task || !text) throw new Error('AI에 넘길 글이 없습니다.');
-  if (text.length > SPARK_MAX) throw new Error('글이 너무 깁니다. 일부만 골라서 다시 해 주세요.');
-  const system = task.system + RULE;
+// 지시문과 글을 AI에 넘긴다. { text, by: 'phone' | 'spark' }
+async function ask(system, text) {
+  const c = await conf();
   let phoneErr = null;
   if (phoneAi && c.phoneFirst && text.length <= NANO_MAX) {
     const st = await phoneAi.status();
@@ -69,6 +65,38 @@ export async function runAi(taskId, text) {
   catch (e) { throw new Error(e.status ? e.message : 'Spark에 연결하지 못했습니다: ' + e.message); }
   if (!r?.text) throw new Error('Spark가 빈 답을 보냈습니다.');
   return { text: r.text.trim(), by: 'spark' };
+}
+export async function runAi(taskId, text) {
+  const task = TASKS.find(t => t.id === taskId);
+  text = (text || '').trim();
+  if (!task || !text) throw new Error('AI에 넘길 글이 없습니다.');
+  if (text.length > SPARK_MAX) throw new Error('글이 너무 깁니다. 일부만 골라서 다시 해 주세요.');
+  return ask(task.system + RULE, text);
+}
+
+// 녹음을 받아쓴 글(전사)을 회의록으로 정리한다. 결과는 "## 제목" 과 "- 항목" 줄로 온다.
+const MINUTES = `사용자가 준 글은 회의나 대화를 녹음해 기계가 받아쓴 것이다. 줄 앞의 [분:초]는 말한 시각이다. 잘못 받아쓴 낱말이 섞여 있으니 문맥으로 바로잡아 읽어라.
+이것을 한국어 회의록으로 정리하라. 아래 네 부분을 이 순서와 이 제목 그대로 쓰고, 항목은 한 줄에 하나씩 "- "로 시작하라.
+## 요약
+## 논의 내용
+## 결정 사항
+## 할 일
+요약은 3~5줄. 논의 내용은 주제별로 묶어 써라. 할 일은 담당자나 기한이 나오면 괄호로 덧붙여라. 받아쓴 글에 없는 내용은 지어내지 말고, 적을 것이 없는 부분에는 "- 없음"이라고 써라. 말한 사람은 구분되어 있지 않으니 누가 말했는지 추측하지 마라.`;
+const PART = '사용자가 준 글은 긴 회의를 녹음해 기계가 받아쓴 것의 한 부분이다. 잘못 받아쓴 낱말은 문맥으로 바로잡아 읽어라. 이 부분에서 논의한 내용, 결정한 것, 할 일을 빠짐없이 한 줄에 하나씩 "- "로 적어라. 없는 내용은 지어내지 마라.';
+const CHUNK = 40000;
+// onStep(지금, 전체): 긴 녹음은 나눠서 정리한 뒤 합치므로 진행을 알려 준다.
+export async function makeMinutes(text, onStep) {
+  text = (text || '').trim();
+  if (!text) throw new Error('받아쓴 내용이 없습니다.');
+  if (text.length <= CHUNK) return ask(MINUTES + RULE, text);
+  const lines = text.split('\n'), parts = [];
+  let cur = '';
+  for (const l of lines) { if (cur.length + l.length > CHUNK && cur) { parts.push(cur); cur = ''; } cur += l + '\n'; }
+  if (cur.trim()) parts.push(cur);
+  const notes = [];
+  for (let i = 0; i < parts.length; i++) { onStep?.(i + 1, parts.length + 1); notes.push((await ask(PART + RULE, parts[i])).text); }
+  onStep?.(parts.length + 1, parts.length + 1);
+  return ask(MINUTES.replace('회의나 대화를 녹음해 기계가 받아쓴 것이다. 줄 앞의 [분:초]는 말한 시각이다.', '긴 회의를 녹음해 받아쓴 뒤 부분별로 정리해 둔 것이다.') + RULE, notes.join('\n'));
 }
 
 // 할 일 결과를 줄 목록으로. "없음"이면 빈 목록.

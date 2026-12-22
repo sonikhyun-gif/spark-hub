@@ -64,13 +64,13 @@ export function fileIds(note) {
   for (const m of (note.html || '').matchAll(/data-f="([a-z0-9]+)"/g)) ids.add(m[1]);
   return [...ids];
 }
-const SUMMARY_V = 1;   // 요약 모양이 바뀌면 올린다. 다르면 다시 만든다.
+const SUMMARY_V = 2;   // 요약 모양이 바뀌면 올린다. 다르면 다시 만든다.
 function summarize(n, m) {
   const body = toPlain(n.html), lines = body.split('\n').filter(Boolean), strokes = n.strokes || [];
   // 검색은 제목, 본문, 폴더, 태그, 글자로 바꿔 둔 손글씨까지 본다. 잠긴 노트는 검색되지 않는다.
   const hay = n.locked ? '' : [n.title, body, n.folder, (n.tags || []).join(' '), n.inkText, ...strokes.filter(x => x.t === 'tx').map(x => x.text)].filter(Boolean).join('\n').toLowerCase();
   return { id: n.id, v: SUMMARY_V, lc: m?.lc ?? 0, rev: m?.rev ?? null, updatedAt: n.updatedAt, createdAt: n.createdAt, deleted: n.deleted, trashed: n.trashed, fav: n.fav, locked: n.locked,
-    title: n.title, folder: n.folder, tags: n.tags, l0: lines[0], l1: lines[1], hasInk: strokes.length > 0, hay, files: n.deleted ? [] : fileIds(n) };
+    title: n.title, folder: n.folder, tags: n.tags, parent: n.parent, kind: n.kind, rec: n.rec?.id ? { id: n.rec.id, size: n.rec.size, parts: n.rec.parts } : undefined, l0: lines[0], l1: lines[1], hasInk: strokes.length > 0, hay, files: n.deleted ? [] : fileIds(n) };
 }
 const summaries = new Map();
 let idbp;
@@ -101,6 +101,8 @@ async function setSummary(n, m) {
   summaries.set(n.id, e);
   await idxPut('idx', e);
 }
+// 딸린 노트(전사, 회의록): parent 에 원래 노트의 id 가 적힌 노트. 목록에는 나오지 않고 원래 노트 안에서만 연다.
+export const subsOf = id => [...summaries.values()].filter(e => e.parent === id && !e.deleted).sort((a, b) => a.createdAt - b.createdAt);
 // 앱을 켤 때 한 번: 적어 둔 요약을 읽고, 노트와 어긋난 것만 다시 만든다.
 export async function loadSummaries() {
   const [saved, metas, keys] = await Promise.all([idxTx('idx', 'readonly', s => s.getAll()), allMeta(), tx('notes', 'readonly', s => s.getAllKeys())]);
