@@ -1,18 +1,13 @@
-import { getNote, allNotes, saveLocal, newId, loadSettings, saveSettings, listVersions, addVersion, dropVersions } from './store.js';
-import { Ink, PAGE_W, COLOR_ROWS, HL_COLORS, TOOLS, TOOL_ICONS, inkBottom, drawStroke, sampleStroke } from './ink.js';
+import { getNote, getFile, saveLocal, newId, loadSettings, saveSettings, listVersions, addVersion, dropVersions, loadSummaries, allSummaries, plain, getThumb, putThumb } from './store.js';
+import { Ink, PAGE_W, COLOR_ROWS, HL_COLORS, TOOLS, TOOL_ICONS, TEXT_FONT, inkBottom, drawStroke, sampleStroke } from './ink.js';
 import { onSync, syncNow, scheduleSync, setBeforeSync } from './sync.js';
 import { driveBegin, drivePoll, driveLoginMobile, driveLoginPc, driveConnected, driveDisconnect, builtinClient, sftpRun } from './cloud.js';
 import { sendToNotion, notionTest } from './notion.js';
-import { platform, openUrl, update } from './bridge.js';
+import { platform, openUrl, update, inkText, shareText } from './bridge.js';
 import { ZoomPad } from './zoom.js';
-import { picking, pickFile, addImage, addAttachment, importPdf, hydrate, saveAttachment, exportImage, printNote } from './files.js';
-import { getFile } from './store.js';
+import { picking, pickFile, addImage, addAttachment, importPdf, hydrate, saveAttachment, exportImage, printNote, renderNote } from './files.js';
 import { handAvailable, handReady, recognize, inkSig, groupLines } from './hand.js';
-import { inkText } from './bridge.js';
-import { TEXT_FONT } from './ink.js';
 import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines, readHandImage, sealAiToken, aiTokenSaved } from './ai.js';
-import { renderNote } from './files.js';
-import { shareText } from './bridge.js';
 
 const $ = s => document.querySelector(s);
 const app = $('#app'), list = $('#list'), titleEl = $('#title'), text = $('#text'), scroll = $('#scroll'), wrap = $('#wrap'), paper = $('#paper');
@@ -69,27 +64,19 @@ function sanitize(html) {
   })(src, out);
   return out;
 }
-const plainCache = new Map();
-function plain(n) {
-  const k = n.id + ':' + n.updatedAt;
-  if (!plainCache.has(k)) {
-    const html = (n.html || '').replace(/<\/?(div|p|h[1-3]|li|blockquote|hr)[^>]*>|<br\s*\/?>/gi, '\n');
-    plainCache.set(k, new DOMParser().parseFromString(html, 'text/html').body.textContent.trim());
-  }
-  return plainCache.get(k);
-}
-const fmtDate = t => {
-  const d = new Date(t), now = new Date();
-  return d.toDateString() === now.toDateString() ? d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' });
-};
+// 날짜 표시 틀은 한 번 만들어 두고 다시 쓴다 (목록을 그릴 때마다 노트 수만큼 부른다).
+const fmtTime = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit' }), fmtDay = new Intl.DateTimeFormat('ko-KR', { month: 'short', day: 'numeric' });
+const fmtDate = (t, today = new Date().toDateString()) => { const d = new Date(t); return d.toDateString() === today ? fmtTime.format(d) : fmtDay.format(d); };
 const narrow = () => matchMedia('(max-width:720px)').matches;
 
 // ---------- 노트 목록 ----------
+// notes 는 노트 전체가 아니라 목록용 요약이다 (제목, 첫 줄, 폴더, 태그, 검색용 글 등). 전체가 필요하면 getNote 로 읽는다.
 async function loadList() {
-  const all = (await allNotes()).filter(n => !n.deleted);
+  const all = allSummaries().filter(n => !n.deleted);
   // 휴지통에 넣은 지 30일이 지난 노트는 완전히 지운다.
-  for (const n of all) if (n.trashed && Date.now() - n.trashed > TRASH_DAYS * 864e5) { await purge(n); n.deleted = true; }
-  notes = all.filter(n => !n.deleted).sort((a, b) => b.updatedAt - a.updatedAt);
+  let purged = false;
+  for (const n of all) if (n.trashed && Date.now() - n.trashed > TRASH_DAYS * 864e5) { await purge(n); purged = true; }
+  notes = (purged ? allSummaries().filter(n => !n.deleted) : all).sort((a, b) => b.updatedAt - a.updatedAt);
   renderViews(); renderList();
 }
 const TRASH_DAYS = 30;
@@ -100,27 +87,27 @@ async function purge(n) {
   scheduleSync(500);
 }
 // 보기 고르기: 모든 노트, 즐겨찾기, 폴더별, 태그별, 휴지통
-let view = 'all';
+let view = 'all', viewsSig = '';
 function renderViews() {
   const live = notes.filter(n => !n.trashed), sel = $('#view');
   const folders = [...new Set(live.map(n => n.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
   const tags = [...new Set(live.flatMap(n => n.tags || []))].sort((a, b) => a.localeCompare(b, 'ko'));
   const opts = [['all', `모든 노트 (${live.length})`], ['fav', '★ 즐겨찾기'], ...folders.map(f => ['f:' + f, '📁 ' + f]), ...tags.map(t => ['t:' + t, '# ' + t]), ['trash', `🗑 휴지통 (${notes.length - live.length})`]];
   if (!opts.some(o => o[0] === view)) view = 'all';
+  // 보기 목록이 그대로면 다시 만들지 않는다.
+  const sig = JSON.stringify(opts);
+  if (sig === viewsSig) { sel.value = view; return; }
+  viewsSig = sig;
   sel.replaceChildren(...opts.map(([v, label]) => { const o = document.createElement('option'); o.value = v; o.textContent = label; return o; }));
   sel.value = view;
   $('#folder-list').replaceChildren(...folders.map(f => { const o = document.createElement('option'); o.value = f; return o; }));
 }
 const inView = n => view === 'trash' ? !!n.trashed : !n.trashed && (view === 'all' || (view === 'fav' && n.fav) || (view[1] === ':' && (view[0] === 'f' ? n.folder === view.slice(2) : (n.tags || []).includes(view.slice(2)))));
-// 검색은 제목, 본문, 폴더, 태그, 글자로 바꿔 둔 손글씨까지 본다.
-const haystack = n => n.locked ? '' : [n.title, plain(n), n.folder, (n.tags || []).join(' '), n.inkText, ...(n.strokes || []).filter(x => x.t === 'tx').map(x => x.text)].filter(Boolean).join('\n').toLowerCase();
 // 목록 보기 방식: 줄 목록 또는 썸네일(노트 윗부분을 작게 그린 카드).
 let listMode = loadSettings().listMode === 'grid' ? 'grid' : 'rows';
-const thumbCache = new Map();   // id:updatedAt -> 그려 둔 그림 주소
 const THUMB_W = 240, THUMB_H = 300, THUMB_SCALE = THUMB_W / PAGE_W;
+const THUMB_V = 1;   // 썸네일 그리는 방법이 바뀌면 올린다. 적어 둔 그림을 다시 그리게 된다.
 function drawThumb(n) {
-  const k = n.id + ':' + n.updatedAt;
-  if (thumbCache.has(k)) return thumbCache.get(k);
   const c = document.createElement('canvas'); c.width = THUMB_W; c.height = THUMB_H;
   const ctx = c.getContext('2d'), bg = /^#[0-9a-f]{6}$/i.test(n.bg?.c || '') ? n.bg.c : '#ffffff', dark = isDark(bg);
   ctx.fillStyle = bg; ctx.fillRect(0, 0, THUMB_W, THUMB_H);
@@ -143,20 +130,47 @@ function drawThumb(n) {
     if (!dark) ctx.globalCompositeOperation = 'multiply';
     for (const st of n.strokes || []) { if (st.p[1] < bottom + 40) try { drawStroke(ctx, st); } catch { /* 그리지 못한 획은 건너뛴다 */ } }
   }
+  try { return c.toDataURL('image/webp', 0.8); } catch { return ''; /* 빈 썸네일로 둔다 */ }
+}
+// 썸네일은 한 번 그리면 기기에 적어 두고, 노트가 바뀔 때까지 다시 쓴다. 최근 것은 메모리에도 둔다.
+const thumbMem = new Map();   // id -> [표식, 그림 주소]
+async function thumbFor(n) {
+  const k = THUMB_V + ':' + n.updatedAt + ':' + (n.locked ? 1 : 0), m = thumbMem.get(n.id);
+  if (m && m[0] === k) return m[1];
   let url = '';
-  try { url = c.toDataURL('image/webp', 0.8); } catch { /* 빈 썸네일로 둔다 */ }
-  if (thumbCache.size > 300) thumbCache.delete(thumbCache.keys().next().value);
-  thumbCache.set(k, url);
+  const saved = await getThumb(n.id);
+  if (saved?.k === k) url = saved.url;
+  else {
+    const full = await getNote(n.id);
+    if (full) { url = drawThumb(full); if (url) putThumb({ id: n.id, k, url }); }
+  }
+  thumbMem.delete(n.id); thumbMem.set(n.id, [k, url]);
+  if (thumbMem.size > 300) thumbMem.delete(thumbMem.keys().next().value);
   return url;
 }
-// 화면에 들어온 카드만 그린다.
+// 화면에 들어온 카드만, 한 번에 하나씩 그린다 (여러 장을 한꺼번에 그리면 화면이 멈칫한다).
+const thumbQueue = [];
+let thumbBusy = false;
+async function thumbPump() {
+  if (thumbBusy) return;
+  thumbBusy = true;
+  while (thumbQueue.length) {
+    const im = thumbQueue.shift(), li = im.closest('li');
+    if (!im.isConnected || im.dataset.ok) continue;
+    const n = notes.find(x => x.id === li?.dataset.id);
+    if (!n) continue;
+    try { const url = await thumbFor(n); if (im.isConnected && li.dataset.id === n.id) { if (url) im.src = url; im.dataset.ok = 1; } } catch { /* 다음에 다시 그린다 */ }
+    await new Promise(r => setTimeout(r));
+  }
+  thumbBusy = false;
+}
 const thumbSeen = new IntersectionObserver(es => {
   for (const e of es) {
     if (!e.isIntersecting) continue;
     thumbSeen.unobserve(e.target);
-    const n = notes.find(x => x.id === e.target.closest('li')?.dataset.id);
-    if (n) e.target.src = drawThumb(n);
+    thumbQueue.push(e.target);
   }
+  thumbPump();
 }, { root: list, rootMargin: '300px' });
 function setListMode(m) {
   listMode = m; list.classList.toggle('grid', m === 'grid');
@@ -168,33 +182,44 @@ $('#btn-list-mode').addEventListener('click', () => {
   renderList();
 });
 setListMode(listMode);
+// 카드(줄)는 노트마다 하나씩 만들어 두고, 보이는 내용이 바뀐 것만 새로 만든다.
+const rows = new Map();   // id -> { key, li }
+function rowFor(n, today) {
+  const date = fmtDate(n.updatedAt, today);
+  const key = [listMode, n.updatedAt, date, n.fav ? 1 : 0, n.locked ? 1 : 0, n.hasInk ? 1 : 0, n.title, n.l0, n.l1, n.folder, (n.tags || []).join('\u0001')].join('\u0002');
+  let r = rows.get(n.id);
+  if (r?.key === key) return r.li;
+  const li = document.createElement('li'); li.dataset.id = n.id;
+  if (listMode === 'grid') { const im = document.createElement('img'); im.className = 'thumb'; im.alt = ''; im.width = THUMB_W; im.height = THUMB_H; li.append(im); }
+  const t = document.createElement('div'); t.className = 't';
+  if (n.fav) { const st = document.createElement('span'); st.className = 'star'; st.textContent = '★'; t.append(st); }
+  t.append(n.locked ? '🔒 잠긴 노트' : n.title || n.l0 || (n.hasInk ? '손글씨 노트' : '새 노트'));
+  const s = document.createElement('div'); s.className = 's';
+  const d = document.createElement('span'); d.textContent = date;
+  const p = document.createElement('span'); p.textContent = n.locked ? '' : (n.title ? n.l0 : n.l1) || (n.hasInk ? '✎ 손글씨' : '');
+  s.append(d, p); li.append(t, s);
+  const meta = [n.folder && '📁 ' + n.folder, ...(n.tags || []).map(x => '#' + x)].filter(Boolean).join('  ');
+  if (meta) { const m = document.createElement('div'); m.className = 'tags'; m.textContent = meta; li.append(m); }
+  rows.set(n.id, { key, li });
+  return li;
+}
 function renderList() {
   const q = $('#search').value.trim().toLowerCase();
-  thumbSeen.disconnect();
-  list.replaceChildren();
+  thumbSeen.disconnect(); thumbQueue.length = 0;
   // 검색할 때는 폴더를 가리지 않고 (휴지통만 따로) 전체에서 찾는다.
-  const shown = notes.filter(n => q ? (view === 'trash') === !!n.trashed && haystack(n).includes(q) : inView(n));
+  const shown = notes.filter(n => q ? (view === 'trash') === !!n.trashed && n.hay.includes(q) : inView(n));
   if (!shown.length) {
     const li = document.createElement('li'); li.className = 'none';
     li.textContent = q ? '찾는 노트가 없습니다.' : view === 'trash' ? '휴지통이 비어 있습니다.' : '아직 노트가 없습니다.';
-    list.append(li); return;
+    list.replaceChildren(li); return;
   }
-  for (const n of shown) {
-    const body = plain(n), lines = body.split('\n').filter(Boolean);
-    const li = document.createElement('li'); li.dataset.id = n.id;
-    if (cur?.id === n.id) li.className = 'sel';
-    if (listMode === 'grid') { const im = document.createElement('img'); im.className = 'thumb'; im.alt = ''; im.width = THUMB_W; im.height = THUMB_H; li.append(im); thumbSeen.observe(im); }
-    const t = document.createElement('div'); t.className = 't';
-    if (n.fav) { const st = document.createElement('span'); st.className = 'star'; st.textContent = '★'; t.append(st); }
-    t.append(n.locked ? '🔒 잠긴 노트' : n.title || lines[0] || (n.strokes?.length ? '손글씨 노트' : '새 노트'));
-    const s = document.createElement('div'); s.className = 's';
-    const d = document.createElement('span'); d.textContent = fmtDate(n.updatedAt);
-    const p = document.createElement('span'); p.textContent = n.locked ? '' : (n.title ? lines[0] : lines[1]) || (n.strokes?.length ? '✎ 손글씨' : '');
-    s.append(d, p); li.append(t, s);
-    const meta = [n.folder && '📁 ' + n.folder, ...(n.tags || []).map(x => '#' + x)].filter(Boolean).join('  ');
-    if (meta) { const m = document.createElement('div'); m.className = 'tags'; m.textContent = meta; li.append(m); }
-    list.append(li);
-  }
+  const today = new Date().toDateString(), els = shown.map(n => rowFor(n, today));
+  for (const li of els) li.classList.toggle('sel', cur?.id === li.dataset.id);
+  // 순서와 구성이 그대로면 손대지 않는다.
+  if (els.length !== list.children.length || els.some((li, i) => li !== list.children[i])) list.replaceChildren(...els);
+  if (listMode === 'grid') for (const li of els) { const im = li.firstChild; if (!im.dataset.ok) thumbSeen.observe(im); }
+  // 없어진 노트의 카드는 버린다.
+  if (rows.size > notes.length + 50) { const live = new Set(notes.map(n => n.id)); for (const id of rows.keys()) if (!live.has(id)) rows.delete(id); }
 }
 list.addEventListener('click', async e => {
   const li = e.target.closest('li[data-id]'); if (!li) return;
@@ -202,7 +227,7 @@ list.addEventListener('click', async e => {
   if (!n?.trashed) { openNote(li.dataset.id); return; }
   const left = Math.max(0, TRASH_DAYS - Math.floor((Date.now() - n.trashed) / 864e5));
   const r = await choiceBox(`휴지통에 있는 노트입니다. ${left}일 뒤 완전히 지워집니다.`, '복원', '완전 삭제');
-  if (r === 'ok') { delete n.trashed; await saveLocal(n); scheduleSync(500); toast('복원했습니다.'); }
+  if (r === 'ok') { const full = await getNote(n.id); if (full) { delete full.trashed; await saveLocal(full); scheduleSync(500); toast('복원했습니다.'); } }
   else if (r === 'alt' && await confirmBox('완전히 삭제할까요? 되돌릴 수 없고, 연결된 다른 기기에서도 지워집니다.', '삭제')) await purge(n);
   await loadList();
 });
@@ -225,12 +250,12 @@ function layout() {
   paper.style.height = H + 'px'; paper.style.transform = `scale(${s})`;
   wrap.style.width = w + 'px'; wrap.style.height = H * s + 'px';
   const size = [scroll.clientWidth, scroll.clientHeight, s, devicePixelRatio].join();
-  if (size !== lastSize) { lastSize = size; ink.resize(s); pad.layout(); } else ink.redraw();
+  if (size !== lastSize) { lastSize = size; ink.resize(s); pad.layout(); } else ink.redrawIfMoved();
 }
 new ResizeObserver(layout).observe(scroll);
 
 function show(note) {
-  cur = note; dirty = false;
+  cur = note; dirty = false; textDirty = true;
   titleEl.value = note.title || '';
   $('#folder').value = note.folder || ''; $('#tags').value = (note.tags || []).join(', ');
   $('#btn-lock').textContent = note.locked ? '노트 잠금 풀기' : '노트 잠그기';
@@ -286,20 +311,26 @@ async function flush() {
   clearTimeout(saveTimer);
   if (!cur || !dirty) return;
   dirty = false;
-  // 고치기 전 상태를 5분에 한 번꼴로 버전 기록에 남긴다.
-  const prev = await getNote(cur.id);
-  if (prev && !prev.deleted && Date.now() - (lastSnap.get(cur.id) || 0) > 5 * 60e3) { lastSnap.set(cur.id, Date.now()); await addVersion(prev); }
+  // 고치기 전 상태를 5분에 한 번꼴로 버전 기록에 남긴다. 남길 때가 됐을 때만 예전 내용을 읽는다.
+  if (Date.now() - (lastSnap.get(cur.id) || 0) > 5 * 60e3) {
+    const prev = await getNote(cur.id);
+    if (prev && !prev.deleted) { lastSnap.set(cur.id, Date.now()); await addVersion(prev); }
+  }
   cur.title = titleEl.value.trim();
   cur.folder = $('#folder').value.trim() || undefined;
   const tg = [...new Set($('#tags').value.split(/[,#]+/).map(x => x.trim()).filter(Boolean))];
   cur.tags = tg.length ? tg : undefined;
-  cur.html = text.textContent.trim() || text.querySelector('li,img,hr,a') ? textHtml() : '';
+  // 글자 영역이 바뀌었을 때만 다시 글로 옮긴다 (필기만 고쳤으면 건너뛴다).
+  if (textDirty) { textDirty = false; cur.html = text.textContent.trim() || text.querySelector('li,img,hr,a') ? textHtml() : ''; }
   cur.strokes = ink.strokes;
   await saveLocal(cur);
   await loadList();
   scheduleSync();
   queueInkIndex(cur);
 }
+// 글자 영역의 내용이 조금이라도 바뀌면 표시해 둔다.
+let textDirty = true;
+new MutationObserver(() => { textDirty = true; }).observe(text, { subtree: true, childList: true, characterData: true, attributes: true });
 setBeforeSync(flush);
 
 titleEl.addEventListener('input', markDirty);
@@ -924,7 +955,7 @@ $('#btn-versions').addEventListener('click', async () => {
   box.replaceChildren(...vs.map((v, i) => {
     const b = document.createElement('button'), sm = document.createElement('small');
     b.type = 'button'; b.dataset.i = i;
-    const body = plain({ id: 'v' + v.k, updatedAt: 0, html: v.note.html });
+    const body = plain(v.note);
     sm.textContent = (v.note.title || body.split('\n')[0] || '(내용 없음)').slice(0, 60) + ` · 글자 ${body.length}자 · 획 ${v.note.strokes?.length || 0}개`;
     b.append(new Date(v.note.updatedAt).toLocaleString('ko-KR'), sm); return b;
   }));
@@ -1330,6 +1361,7 @@ if (update) {
 
 // ---------- 시작 ----------
 setMode('text'); renderTools();
+await loadSummaries();
 await loadList();
 if (!narrow() && notes[0]) openNote(notes[0].id);
 syncNow();

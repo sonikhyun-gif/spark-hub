@@ -85,12 +85,6 @@ export async function hydrate(root) {
     if (f) el.src = f.data; else el.alt = '(그림을 아직 받지 못했습니다)';
   }
 }
-// 노트가 쓰는 첨부 id 목록
-export function fileIds(note) {
-  const ids = new Set((note.pages || []).map(p => p.f));
-  for (const m of (note.html || '').matchAll(/data-f="([a-z0-9]+)"/g)) ids.add(m[1]);
-  return [...ids];
-}
 export async function saveAttachment(id) {
   const f = await getFile(id);
   if (!f) throw new Error('이 기기에 아직 받아지지 않은 파일입니다. 동기화한 뒤 다시 해 보세요.');
