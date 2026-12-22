@@ -362,11 +362,11 @@ namespace SparkZip
             var caKey = new System.Security.Cryptography.ECDsaCng(256);
             var caReq = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=SparkZip SelfTest Fix CA", caKey, System.Security.Cryptography.HashAlgorithmName.SHA256);
             caReq.CertificateExtensions.Add(new System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true));
-            var ca = caReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+            var ca = caReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(10));
             var rogueKey = new System.Security.Cryptography.ECDsaCng(256);
             var rogueReq = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=SparkZip SelfTest Fix CA" /* same name on purpose */, rogueKey, System.Security.Cryptography.HashAlgorithmName.SHA256);
             rogueReq.CertificateExtensions.Add(new System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true));
-            var rogue = rogueReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+            var rogue = rogueReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(10));
             var caPublic = new System.Security.Cryptography.X509Certificates.X509Certificate2(ca.RawData);
             var client = new FixClient("sparkzip", Path.Combine(dir, "fix-state"), "SparkZip.Fix.SelfTest", caPublic);
             client.Reset();
