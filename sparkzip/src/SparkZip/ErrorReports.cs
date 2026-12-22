@@ -212,10 +212,20 @@ namespace SparkZip
             if (string.IsNullOrWhiteSpace(serverBase) || client == null || !Directory.Exists(OpLog.PendingDir)) return 0;
             var files = Directory.GetFiles(OpLog.PendingDir, "*.json").OrderBy(x => x).ToList();
             if (files.Count == 0) return 0;
-            using (var key = client.OpenKey())
+            var key = client.OpenKey();
+            string err;
+            var cert = client.EnsureCert(key, enrollUrl, timeoutMs, out err);
+            if (cert == null && err != null && err.StartsWith("enroll HTTP 409"))
             {
-                string err;
-                var cert = client.EnsureCert(key, enrollUrl, timeoutMs, out err);
+                // This device id is already enrolled with another key (copied profile, lost key):
+                // start over with a new device id and a new key, once.
+                key.Dispose();
+                client.Reset();
+                key = client.OpenKey();
+                cert = client.EnsureCert(key, enrollUrl, timeoutMs, out err);
+            }
+            using (key)
+            {
                 if (cert == null) return 0;
                 string url = serverBase.TrimEnd('/') + "/api/reports";
                 foreach (var f in files)

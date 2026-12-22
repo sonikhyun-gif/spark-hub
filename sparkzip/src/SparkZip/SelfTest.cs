@@ -398,7 +398,8 @@ namespace SparkZip
                         int status; string answer;
                         try
                         {
-                            if (c.Request.Url.AbsolutePath == "/api/fix/enroll") { Interlocked.Increment(ref enrolls); answer = FakeEnroll(Encoding.UTF8.GetString(raw), mode == "rogue" ? rogue : ca, out status); }
+                            if (c.Request.Url.AbsolutePath == "/api/fix/enroll" && mode == "conflict") { Interlocked.Increment(ref enrolls); mode = "ok"; status = 409; answer = "{}"; }
+                            else if (c.Request.Url.AbsolutePath == "/api/fix/enroll") { Interlocked.Increment(ref enrolls); answer = FakeEnroll(Encoding.UTF8.GetString(raw), mode == "rogue" ? rogue : ca, out status); }
                             else
                             {
                                 bool valid = FakeVerify(c.Request.Headers, raw, caPublic);
@@ -432,6 +433,16 @@ namespace SparkZip
                 Check("reports sent and deleted", sent == 3 && Pending().Length == 0 && got.Count == 3, "sent=" + sent + " left=" + Pending().Length + " err=" + client.LastError);
                 Check("POST /api/reports signed with PC certificate", got.All(g => g.StartsWith("POST /api/reports SIGNED {")) && got.Any(g => g.Contains("\"kind\":\"crash\"")), string.Join(" || ", got.Select(g => g.Substring(0, Math.Min(120, g.Length)))));
                 Check("certificate reused, no new enrolment", enrolls == 2, "enrolls=" + enrolls);
+
+                // Device id already enrolled with another key (409): new id + new key, enrol again.
+                string oldId = client.DeviceId;
+                client.Reset();
+                Directory.CreateDirectory(client.StateDir);
+                File.WriteAllText(Path.Combine(client.StateDir, "device.txt"), oldId);
+                mode = "conflict"; int e0 = enrolls;
+                Reporter.Save(Guid.NewGuid().ToString(), "error", "x-smart", "409 test", "", "");
+                int sent409 = Reporter.SendPending(srv, client, enroll);
+                Check("409 on enrol: new device id and key, then sent", sent409 == 1 && enrolls == e0 + 2 && client.DeviceId != oldId && Pending().Length == 0, "sent=" + sent409 + " enrolls=" + (enrolls - e0) + " err=" + client.LastError);
 
                 bool exportBlocked;
                 using (var k = client.OpenKey())
