@@ -1,0 +1,18 @@
+# systemd 사용자 서비스 예시. ~/.config/systemd/user/ 에 두고
+#   systemctl --user daemon-reload && systemctl --user enable --now cloud-note-ai
+# 경로(WorkingDirectory, ExecStart)는 이 폴더를 둔 위치에 맞게 고친다.
+[Unit]
+Description=클라우드 노트 AI 중계 (Claude CLI)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/Prod/cloud-note-ai
+Environment=NOTE_AI_PORT=8460
+Environment=NOTE_AI_MODEL=sonnet
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/Prod/cloud-note-ai/relay.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

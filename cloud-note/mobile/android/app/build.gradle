@@ -1,0 +1,89 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+def ksFile = file(System.getenv('CLOUDNOTE_KEYSTORE') ?: "${System.getProperty('user.home')}/.config/cloud-note/keystore.properties")
+def ks = new Properties()
+if (ksFile.exists()) ksFile.withInputStream { ks.load(it) }
+
+android {
+    namespace "com.sparkhub.cloudnote"
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.sparkhub.cloudnote"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 12
+        versionName "2.1"
+        // 손글씨 인식 라이브러리가 기기 종류마다 10MB씩이라 요즘 휴대폰·태블릿이 쓰는 64비트 ARM만 넣는다.
+        ndk { abiFilters 'arm64-v8a' }
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    // 서명 키는 비밀값이라 저장소에 두지 않는다. 배포 빌드는 저장소 밖의 keystore.properties
+    // (기본 ~/.config/cloud-note/keystore.properties, CLOUDNOTE_KEYSTORE 로 바꿀 수 있다)가 가리키는 키로 서명한다.
+    // 그 파일이 없으면(다른 PC, GitHub Actions) Android 기본 개발용 키로 서명되고, 그런 빌드는 게시하지 않는다.
+    signingConfigs {
+        release {
+            if (ksFile.exists()) {
+                storeFile file(ks['storeFile'])
+                storePassword ks['storePassword']
+                keyAlias ks['keyAlias']
+                keyPassword ks['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (ksFile.exists()) signingConfig signingConfigs.release
+        }
+        release {
+            if (ksFile.exists()) signingConfig signingConfigs.release
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+// Java 쪽(capacitor.build.gradle)과 같은 바이트코드 버전으로 맞춘다.
+android { kotlinOptions { jvmTarget = '17' } }
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    implementation 'com.github.mwiede:jsch:0.2.21'
+    implementation 'androidx.biometric:biometric:1.1.0'
+    implementation 'com.google.mlkit:digital-ink-recognition:18.1.0'
+    // 휴대폰 안의 AI(Gemini Nano). 모델은 기기(AICore)에 있어 앱 크기는 거의 늘지 않는다.
+    implementation 'com.google.mlkit:genai-prompt:1.0.0'
+    // 휴대폰 안에서 도는 음성 인식(받아쓰기). 베타. 모델은 기기에 있거나 처음 쓸 때 받는다.
+    implementation 'com.google.mlkit:genai-speech-recognition:1.0.0-beta1'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

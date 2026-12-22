@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#f4f5f7">
+<title>클라우드 노트</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="rec-bar" hidden>
+  <i class="rec-dot"></i><span id="rec-time">00:00</span>
+  <span id="rec-live"></span>
+  <button id="rec-open" type="button">전사 보기</button>
+  <button id="rec-stop" type="button">녹음 끝내기</button>
+</div>
+<div id="app">
+  <nav id="rail" aria-label="보기">
+    <div class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="m14 7 3 3"/></svg></div>
+    <button type="button" data-v="all" title="모든 노트" aria-label="모든 노트"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="2.5"/><path d="M9 9h6M9 13h6M9 17h3"/></svg></button>
+    <button type="button" data-v="fav" title="즐겨찾기" aria-label="즐겨찾기"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 4 2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z"/></svg></button>
+    <button type="button" data-v="trash" title="휴지통" aria-label="휴지통"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/></svg></button>
+    <span class="grow"></span>
+    <button type="button" data-click="sync-status" title="지금 동기화" aria-label="지금 동기화"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.6 1A3.5 3.5 0 0 1 17 18z"/></svg></button>
+    <button type="button" data-click="btn-settings" title="설정" aria-label="설정"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></button>
+  </nav>
+  <aside id="side">
+    <header>
+      <div class="side-top">
+        <h1 id="side-title">모든 노트</h1>
+        <button id="btn-new" class="primary"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="m14 7 3 3"/></svg><span>새 노트</span></button>
+        <button id="btn-settings" class="icon" title="설정" aria-label="설정"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></button>
+      </div>
+      <button id="sync-status" title="지금 동기화">클라우드 미설정</button>
+    </header>
+    <div class="side-tools"><input id="search" type="search" placeholder="노트 검색" autocomplete="off">
+        <button id="btn-template" class="icon" title="템플릿으로 새 노트" aria-label="템플릿으로 새 노트"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><path d="M16.5 13.5v6M13.5 16.5h6"/></svg></button>
+        <button id="btn-list-mode" class="icon" type="button"></button>
+    </div>
+    <div class="side-tools views"><select id="view" aria-label="보기"></select><div id="view-chips" role="group" aria-label="보기" hidden></div></div>
+    <ul id="list"></ul>
+  </aside>
+
+  <main id="main">
+    <div id="empty">노트를 고르거나 새로 만드세요.</div>
+    <section id="editor" hidden>
+      <div class="bar">
+        <button id="btn-back" class="icon" aria-label="목록"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+        <input id="title" placeholder="제목" autocomplete="off">
+        <button id="btn-undo" class="icon" title="실행 취소" aria-label="실행 취소"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 8 4 12l4 4"/><path d="M4 12h10a5 5 0 0 1 0 10h-2"/></svg></button>
+        <button id="btn-redo" class="icon" title="다시 실행" aria-label="다시 실행"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 8 4 4-4 4"/><path d="M20 12H10a5 5 0 0 0 0 10h2"/></svg></button>
+        <button id="btn-fav" class="icon" title="즐겨찾기" aria-label="즐겨찾기">☆</button>
+        <button id="btn-more" class="icon" title="더보기" aria-label="더보기"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg></button>
+      </div>
+      <div class="bar meta">
+        <label>폴더 <input id="folder" list="folder-list" placeholder="없음" autocomplete="off"></label><datalist id="folder-list"></datalist>
+        <label class="grow">태그 <input id="tags" placeholder="쉼표로 구분 (예: 회의, 아이디어)" autocomplete="off"></label>
+      </div>
+      <div id="more-pop" class="pop menu" hidden>
+        <button id="btn-photo">사진 넣기</button>
+        <button id="btn-scan">촬영·문서 스캔</button>
+        <button id="btn-attach">파일 첨부</button>
+        <button id="btn-pdf">PDF 불러와 필기</button>
+        <hr>
+        <button id="btn-hand-all" hidden>손글씨를 글자로 읽기</button>
+        <button id="btn-export-img">그림으로 저장</button>
+        <button id="btn-print">인쇄 · PDF로 저장</button>
+        <hr>
+        <button id="btn-meta">폴더·태그</button>
+        <button id="btn-bg">배경색·무늬</button>
+        <button id="btn-lock">노트 잠그기</button>
+        <button id="btn-versions">버전 기록</button>
+        <button id="btn-notion">Notion으로 보내기</button>
+        <button id="btn-del" class="danger">휴지통으로</button>
+      </div>
+      <div class="bar modebar">
+        <div class="seg" id="mode">
+          <button data-mode="text">글자</button>
+          <button data-mode="draw">손글씨</button>
+        </div>
+        <span class="grow"></span>
+        <button id="btn-rec" type="button" title="녹음하면서 받아쓰기. 받아쓴 글은 이 노트에 딸린 전사 노트에 적힙니다." hidden><i class="rec-dot"></i>녹음</button>
+        <button id="btn-ai" type="button"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l1.8 5.2L19 11l-5.2 1.8L12 18l-1.8-5.2L5 11l5.2-1.8z"/></svg>AI 도우미</button>
+      </div>
+      <div id="subs" class="bar" hidden></div>
+      <div class="bar tools">
+        <div id="text-tools" class="group">
+          <button data-cmd="bold" title="굵게"><b>가</b></button>
+          <button data-cmd="italic" title="기울임"><i>가</i></button>
+          <button data-cmd="underline" title="밑줄"><u>가</u></button>
+          <button data-cmd="strikeThrough" title="취소선"><s>가</s></button>
+          <button id="btn-fore" class="ink-btn" title="글자색">가<i id="fore-bar"></i></button>
+          <button id="btn-back-color" class="ink-btn" title="글자 배경색(형광)"><span id="back-chip">가</span></button>
+          <span class="sep"></span>
+          <select id="font-size" title="글자 크기" aria-label="글자 크기">
+            <option value="">크기</option>
+            <option>10</option><option>12</option><option>14</option><option>16</option><option>18</option><option>20</option><option>24</option><option>28</option><option>36</option><option>48</option>
+          </select>
+          <select id="font-name" title="글꼴" aria-label="글꼴">
+            <option value="">글꼴</option>
+            <option value="system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">고딕</option>
+            <option value="'Noto Serif KR', 'Nanum Myeongjo', Batang, serif">명조</option>
+            <option value="'Nanum Pen Script', 'Gaegu', 'Comic Sans MS', cursive">손글씨</option>
+            <option value="'D2Coding', Consolas, 'Courier New', monospace">고정폭</option>
+          </select>
+          <span class="sep"></span>
+          <button data-block="h1" title="큰 제목">제목1</button>
+          <button data-block="h2" title="중간 제목">제목2</button>
+          <button data-block="h3" title="작은 제목">제목3</button>
+          <button data-block="div" title="본문">본문</button>
+          <button data-block="blockquote" title="인용">❝ 인용</button>
+          <span class="sep"></span>
+          <button data-cmd="insertUnorderedList" title="글머리 기호">• 목록</button>
+          <button data-cmd="insertOrderedList" title="번호 목록">1. 목록</button>
+          <button id="btn-check" title="체크리스트">☑ 할 일</button>
+          <button data-cmd="outdent" title="내어쓰기">⇤</button>
+          <button data-cmd="indent" title="들여쓰기">⇥</button>
+          <span class="sep"></span>
+          <button data-cmd="justifyLeft" title="왼쪽 맞춤">왼쪽</button>
+          <button data-cmd="justifyCenter" title="가운데 맞춤">가운데</button>
+          <button data-cmd="justifyRight" title="오른쪽 맞춤">오른쪽</button>
+          <span class="sep"></span>
+          <button data-cmd="insertHorizontalRule" title="구분선">― 구분선</button>
+          <button data-cmd="removeFormat" title="서식 지우기">서식 지우기</button>
+        </div>
+        <div id="draw-tools" class="group" hidden>
+          <div class="toolrow"><div id="tools"></div><button id="btn-tool-more" class="icon" type="button" title="굵기·레이어 등 더 보기" aria-label="굵기·레이어 등 더 보기" aria-expanded="false"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button></div>
+          <div id="tool-opts" class="group">
+            <button id="btn-color" class="color-btn" type="button" title="색 고르기" aria-label="색 고르기"></button>
+            <div id="swatches"></div>
+            <div id="wdots" title="굵기 빠른 선택"></div>
+            <label class="width">굵기 <input id="width" type="range" min="0.5" max="60" step="0.5"><output id="width-val"></output></label>
+            <label class="width" id="alpha-wrap">진하기 <input id="alpha" type="range" min="5" max="100" step="5"><output id="alpha-val"></output></label>
+            <canvas id="preview" width="220" height="68" title="미리보기"></canvas>
+            <div id="favs" title="즐겨찾는 펜"></div>
+          </div>
+          <div id="sel-tools" class="group" hidden>
+            <span id="sel-info"></span>
+            <button id="sel-paste" type="button">붙여넣기</button>
+          </div>
+          <div class="seg" id="eraser-mode" hidden><button type="button" data-m="stroke">획 지우개</button><button type="button" data-m="part">부분 지우개</button></div>
+          <span id="laser-info" hidden>레이저 포인터: 그은 자리가 잠깐 빛나고 사라집니다. 노트에는 남지 않습니다.</span>
+          <div class="group extras">
+          <button id="btn-layers" type="button" title="레이어">레이어</button>
+          <button id="btn-zoom" type="button" title="확대 필기창">확대창</button>
+          <label class="check" title="대충 그린 직선·원·사각형·세모를 반듯하게 바꿉니다. 꺼 두어도 다 그리고 잠깐 멈췄다 떼면 보정됩니다."><input id="snap" type="checkbox"> 도형 보정</label>
+          <label class="check" title="펜으로 쓰고 잠깐 멈추면 쓴 글씨를 그 자리에서 글자로 바꿉니다. 되돌리기로 필기를 되살릴 수 있습니다."><input id="live-hand" type="checkbox"> 글자 보정</label>
+          <button id="btn-hand-draw" type="button" title="펜으로 쓴 글씨를 읽어 글자로 넣습니다. 필기를 골라 두면 그것만 읽습니다.">글자로 변환</button>
+          <label class="check"><input id="finger" type="checkbox"> 손가락으로 쓰기</label>
+          </div>
+        </div>
+      </div>
+      <div id="color-pop" class="pop" hidden>
+        <div class="pop-label">최근 쓴 색</div>
+        <div id="recent-row" class="swrow"></div>
+        <div id="color-grid"></div>
+        <div class="pop-label">직접 만들기</div>
+        <canvas id="sv" width="260" height="120"></canvas>
+        <input id="hue" type="range" min="0" max="360" step="1" aria-label="색조">
+        <div class="custom"><span id="hex-chip"></span><input id="hex" maxlength="7" placeholder="#RRGGBB" autocomplete="off" spellcheck="false" aria-label="색 코드"><button id="btn-hex-ok" type="button">적용</button><button id="btn-pick" type="button" title="노트의 필기에서 색 가져오기">스포이트</button></div>
+      </div>
+      <div id="sel-bar" hidden>
+        <button id="sel-color" class="color-btn" type="button" title="선택한 필기의 색 바꾸기" aria-label="선택한 필기의 색 바꾸기"></button>
+        <button id="sel-dup" type="button">복제</button>
+        <button id="sel-copy" type="button">복사</button>
+        <button id="sel-text" type="button" title="선택한 손글씨를 글자로 바꾸기" hidden>글자로</button>
+        <button id="sel-thin" type="button" title="선택한 필기를 가늘게">가늘게</button>
+        <button id="sel-thick" type="button" title="선택한 필기를 굵게">굵게</button>
+        <button id="sel-del" type="button">삭제</button>
+        <button id="sel-none" type="button" title="선택 해제" aria-label="선택 해제">✕</button>
+      </div>
+      <div id="layer-pop" class="pop" hidden>
+        <div id="layer-list"></div>
+        <button id="layer-add" type="button">＋ 레이어 추가</button>
+      </div>
+      <div id="text-pop" class="pop" hidden><div id="text-grid"></div></div>
+      <div id="bg-pop" class="pop" hidden>
+        <div class="pop-label">배경색</div>
+        <div id="bg-grid"></div>
+        <div class="pop-label">무늬</div>
+        <div class="seg" id="bg-pattern"><button data-p="">없음</button><button data-p="lines">줄</button><button data-p="grid">모눈</button><button data-p="dots">점</button></div>
+      </div>
+      <div id="scroll">
+        <div id="ink"></div>
+        <div id="wrap"><div id="paper"><div id="pages"></div><div id="text" contenteditable="true" spellcheck="false"></div></div></div>
+      </div>
+      <div id="sub-panel" hidden>
+        <div class="sub-head">
+          <strong id="sub-title"></strong>
+          <span class="grow"></span>
+          <button id="sub-minutes" type="button" hidden>회의록 만들기</button>
+          <button id="sub-fetch" type="button" hidden>녹음 받기</button>
+          <button id="sub-share" type="button" hidden>녹음 파일 보내기</button>
+          <button id="sub-del" type="button" class="danger">삭제</button>
+          <button id="sub-close" type="button" class="icon" aria-label="닫기">✕</button>
+        </div>
+        <audio id="sub-audio" controls preload="metadata" hidden></audio>
+        <div id="sub-text" contenteditable="true" spellcheck="false"></div>
+        <div id="sub-partial" hidden></div>
+      </div>
+      <div id="zoompad" hidden>
+        <div class="zp-bar">
+          <select id="zp-zoom" aria-label="확대 배율"><option value="2">2배</option><option value="3" selected>3배</option><option value="4">4배</option><option value="6">6배</option></select>
+          <button type="button" data-mv="-1,0" title="왼쪽으로">◀</button><button type="button" data-mv="1,0" title="오른쪽으로">▶</button>
+          <button type="button" data-mv="0,-1" title="위로">▲</button><button type="button" data-mv="0,1" title="아래로">▼</button>
+          <button type="button" data-mv="nl">↵ 다음 줄</button>
+          <span class="grow"></span>
+          <button type="button" id="zp-close" aria-label="확대 필기창 닫기">✕</button>
+        </div>
+        <canvas id="zp-canvas"></canvas>
+      </div>
+    </section>
+  </main>
+</div>
+
+<dialog id="dlg-settings">
+  <form method="dialog" id="settings-form">
+    <h2>설정</h2>
+    <fieldset>
+      <legend>클라우드 동기화</legend>
+      <label>저장 위치
+        <select name="cloud">
+          <option value="">사용 안 함 (이 기기에만 저장)</option>
+          <option value="drive">Google Drive</option>
+          <option value="sftp">SFTP 서버</option>
+        </select>
+      </label>
+      <div data-show="drive">
+        <div class="row"><button type="button" id="btn-drive-login" class="primary">Google로 로그인</button><button type="button" id="btn-drive-logout" hidden>연결 끊기</button><span id="drive-state"></span></div>
+        <p class="hint" id="drive-hint"></p>
+        <details id="drive-manual">
+          <summary>직접 넣기 (내 OAuth 클라이언트 사용)</summary>
+          <label>OAuth 클라이언트 ID <input name="driveClientId" autocomplete="off"></label>
+          <label>클라이언트 보안 비밀번호 <input name="driveClientSecret" type="password" autocomplete="off"></label>
+          <div class="row"><button type="button" id="btn-drive-connect">코드를 입력해서 연결</button></div>
+          <div id="drive-code" hidden></div>
+        </details>
+      </div>
+      <div data-show="sftp">
+        <div class="row2"><label>호스트 <input name="sftpHost" autocomplete="off"></label><label class="narrow">포트 <input name="sftpPort" type="number" value="22"></label></div>
+        <label>사용자 <input name="sftpUser" autocomplete="off"></label>
+        <label>비밀번호 <input name="sftpPassword" type="password" autocomplete="off"></label>
+        <label>개인 키 (선택, 비밀번호 대신) <textarea name="sftpKey" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></label>
+        <label>서버 폴더 <input name="sftpDir" value="cloudnote" autocomplete="off"></label>
+        <div class="row"><button type="button" id="btn-sftp-test">연결 테스트</button><span id="sftp-state"></span></div>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Notion 연동</legend>
+      <label>통합 토큰 <input name="notionToken" type="password" autocomplete="off" placeholder="ntn_..."></label>
+      <label>노트를 넣을 상위 페이지 주소 <input name="notionParent" autocomplete="off" placeholder="https://www.notion.so/..."></label>
+      <label class="check"><input name="notionAuto" type="checkbox"> 동기화할 때 바뀐 노트를 Notion에도 자동으로 보내기</label>
+      <div class="row"><button type="button" id="btn-notion-test">연결 테스트</button><span id="notion-state"></span></div>
+    </fieldset>
+    <fieldset>
+      <legend>AI 도우미</legend>
+      <p class="hint" id="ai-hint"></p>
+      <label class="check" id="ai-phone-wrap" hidden><input name="aiPhoneFirst" type="checkbox"> 짧은 글은 폰 AI로 먼저 처리 (무료, 글이 기기 밖으로 나가지 않음)</label>
+      <label>Spark AI 주소 <input name="aiUrl" autocomplete="off" placeholder="https://api.sonic.pe.kr"></label>
+      <label>접속 암호 <input name="aiToken" type="password" autocomplete="off"></label>
+      <div class="row"><button type="button" id="btn-ai-test">연결 테스트</button><span id="ai-state"></span></div>
+    </fieldset>
+    <fieldset>
+      <legend>화면과 잠금</legend>
+      <label>화면 테마
+        <select name="theme"><option value="">기기 설정 따르기</option><option value="light">밝게</option><option value="dark">어둡게</option></select>
+      </label>
+      <label id="hand-wrap" hidden>손글씨 인식 언어
+        <select name="handLang"><option value="ko">한국어</option><option value="en">영어</option><option value="ja">일본어</option><option value="zh">중국어</option></select>
+      </label>
+      <div class="row"><button type="button" id="btn-pin">잠금 비밀번호 설정</button><span id="pin-state"></span></div>
+      <label class="check" id="bio-wrap" hidden><input name="bio" type="checkbox"> 잠긴 노트를 지문·얼굴로 열기</label>
+    </fieldset>
+    <fieldset id="update-box" hidden>
+      <legend>앱 업데이트</legend>
+      <div class="row"><span id="update-version"></span></div>
+      <div class="row"><button type="button" id="btn-update-check">업데이트 확인</button><span id="update-state"></span></div>
+      <div class="row" id="update-security" hidden><button type="button" id="btn-update-security">보안 설정 열기</button><span>설치가 막히면 삼성 「자동 차단」을 꺼 주세요.</span></div>
+    </fieldset>
+    <div class="actions"><button value="cancel">닫기</button><button value="save" class="primary">저장</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-pin">
+  <form method="dialog">
+    <h2 id="pin-title">잠금 비밀번호</h2>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" aria-label="잠금 비밀번호">
+    <p class="hint" id="pin-hint"></p>
+    <div class="actions"><button value="cancel">취소</button><button value="ok" class="primary">확인</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-templates">
+  <form method="dialog">
+    <h2>템플릿으로 새 노트</h2>
+    <div id="template-list" class="pick-list"></div>
+    <div class="actions"><button value="cancel">닫기</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-versions">
+  <form method="dialog">
+    <h2>버전 기록</h2>
+    <p class="hint">이 기기에서 고치기 전 상태를 노트마다 20개까지 남깁니다. 되돌려도 지금 상태는 기록에 남습니다.</p>
+    <div id="version-list" class="pick-list"></div>
+    <div class="actions"><button value="cancel">닫기</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-ai">
+  <form method="dialog">
+    <h2>AI 도우미</h2>
+    <p class="hint" id="ai-src"></p>
+    <div id="ai-tasks" class="pick-list"></div>
+    <div id="ai-result" hidden>
+      <p class="hint" id="ai-by"></p>
+      <textarea id="ai-out" rows="10" aria-label="AI 결과"></textarea>
+    </div>
+    <div class="actions">
+      <button value="cancel">닫기</button>
+      <button type="button" id="ai-again" hidden>다른 작업</button>
+      <button type="button" id="ai-copy" hidden>복사</button>
+      <button type="button" id="ai-replace" hidden>고른 글 바꾸기</button>
+      <button type="button" id="ai-insert" class="primary" hidden>노트에 넣기</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-confirm">
+  <form method="dialog">
+    <p id="confirm-msg"></p>
+    <div class="actions"><button value="cancel">취소</button><button value="alt" id="confirm-alt" hidden></button><button value="ok" class="primary" id="confirm-ok">확인</button></div>
+  </form>
+</dialog>
+<div id="update-banner" hidden></div>
+<div id="toast" hidden></div>
+<script type="module" src="js/main.js"></script>
+<script type="module" src="js/chips.js"></script>
+</body>
+</html>

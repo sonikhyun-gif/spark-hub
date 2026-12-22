@@ -1,0 +1,12 @@
+{
+  "name": "cloud-note-desktop",
+  "version": "0.1.10",
+  "private": true,
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}
