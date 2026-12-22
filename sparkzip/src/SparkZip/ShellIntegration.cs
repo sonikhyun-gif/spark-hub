@@ -24,6 +24,9 @@ namespace SparkZip
         [DllImport("shell32.dll")]
         static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
 
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHChangeNotify")]
+        static extern void SHChangeNotifyPath(int wEventId, uint uFlags, string dwItem1, IntPtr dwItem2);
+
         public static bool IsRegistered()
         {
             using (var k = Registry.CurrentUser.OpenSubKey(Classes + @"*\shell\" + CompressVerb))
@@ -109,6 +112,8 @@ namespace SparkZip
                 using (var ow = Registry.CurrentUser.CreateSubKey(Classes + "." + ext + @"\OpenWithProgids"))
                     ow.SetValue(ProgId, new byte[0], RegistryValueKind.None);
             }
+            // The path stays the same across updates, so tell Explorer to drop its cached copy of the old icon.
+            try { SHChangeNotifyPath(0x00002000 /* SHCNE_UPDATEITEM */, 0x0005 /* SHCNF_PATHW */, exe, IntPtr.Zero); } catch { }
             Notify();
         }
 

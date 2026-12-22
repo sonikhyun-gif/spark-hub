@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -63,7 +64,7 @@ namespace SparkZip
                     var v = Program.FirstVolumes(new List<string> { @"C:\a\x.part1.rar", @"C:\a\x.part2.rar", @"C:\a\y.7z.001", @"C:\a\y.7z.002", @"C:\a\z.zip" });
                     Check("first volumes only", v.SequenceEqual(new[] { @"C:\a\x.part1.rar", @"C:\a\y.7z.001", @"C:\a\z.zip" }), string.Join(",", v));
                 });
-                Try("shell registration", () => Shell(exe));
+                Try("shell registration", () => Shell(dir, exe));
                 Try("install", () => InstallTest(dir, exe));
                 Try("update", () => UpdateTest(dir, exe));
                 Try("error reports", () => ErrorReportTest(dir));
@@ -215,7 +216,68 @@ namespace SparkZip
             Check("split extract", r.Ok && SameFile(Path.Combine(src, @"sub\데이터.bin"), Path.Combine(outDir, @"sub\데이터.bin")), r.Error + " " + created);
         }
 
-        static void Shell(string exe)
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern int SHDefExtractIcon(string file, int index, uint flags, out IntPtr large, out IntPtr small, uint sizes);
+        [DllImport("user32.dll")]
+        static extern bool DestroyIcon(IntPtr h);
+
+        /// <summary>The icon a right-click menu line points at, at one size, drawn on a background colour.</summary>
+        static Bitmap MenuIcon(string verbKey, int size, Color back)
+        {
+            string v;
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + verbKey)) v = k == null ? null : k.GetValue("Icon") as string;
+            if (v == null) return null;
+            int comma = v.LastIndexOf(',');
+            IntPtr large, small;
+            if (SHDefExtractIcon(v.Substring(0, comma).Trim('"'), int.Parse(v.Substring(comma + 1)), 0, out large, out small, (uint)(size | (16 << 16))) != 0) return null;
+            var bmp = new Bitmap(size, size);
+            using (var g = Graphics.FromImage(bmp))
+            using (var i = Icon.FromHandle(large)) { g.Clear(back); g.DrawIcon(i, new Rectangle(0, 0, size, size)); }
+            DestroyIcon(large);
+            DestroyIcon(small);
+            return bmp;
+        }
+
+        /// <summary>Both menu lines must show the app icon at the sizes menus use (100, 125, 150 and 200 % scaling).</summary>
+        static void MenuIcons(string dir)
+        {
+            int[] sizes = { 16, 20, 24, 32 };
+            foreach (var verb in new[] { @"*\shell\SparkZip.1Extract", @"*\shell\SparkZip.2Compress", @"Directory\shell\SparkZip.2Compress" })
+                foreach (int size in sizes)
+                    using (var got = MenuIcon(verb, size, Color.White))
+                    using (var want = new Bitmap(size, size))
+                    {
+                        using (var g = Graphics.FromImage(want))
+                        using (var i = new Icon(Ui.AppIcon, size, size)) { g.Clear(Color.White); g.DrawIcon(i, new Rectangle(0, 0, size, size)); }
+                        bool same = got != null, drawn = false;
+                        for (int y = 0; same && y < size; y++)
+                            for (int x = 0; same && x < size; x++)
+                            {
+                                same = got.GetPixel(x, y) == want.GetPixel(x, y);
+                                if (got.GetPixel(x, y).ToArgb() != Color.White.ToArgb()) drawn = true;
+                            }
+                        Check("menu icon " + verb + " " + size + "px", same && drawn, got == null ? "no icon" : "differs from the app icon");
+                    }
+
+            string shots = Path.Combine(dir, "screens");
+            Directory.CreateDirectory(shots);
+            using (var sheet = new Bitmap(160, 96))
+            {
+                using (var g = Graphics.FromImage(sheet))
+                    for (int row = 0; row < 2; row++)
+                    {
+                        var back = row == 0 ? Color.FromArgb(249, 249, 249) : Color.FromArgb(44, 44, 44);
+                        using (var b = new SolidBrush(back)) g.FillRectangle(b, 0, row * 48, 160, 48);
+                        int x = 8;
+                        foreach (int size in sizes)
+                            using (var i = MenuIcon(@"*\shell\SparkZip.2Compress", size, back))
+                                if (i != null) { g.DrawImageUnscaled(i, x, row * 48 + (48 - size) / 2); x += size + 12; }
+                    }
+                sheet.Save(Path.Combine(shots, "0-menu-icons.png"), ImageFormat.Png);
+            }
+        }
+
+        static void Shell(string dir, string exe)
         {
             bool was = ShellIntegration.IsRegistered();
             // A v1.1 layout left behind must be cleaned up by Register().
@@ -223,6 +285,7 @@ namespace SparkZip
             using (var old = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\*\shell\SparkZip.Compress")) old.SetValue("MUIVerb", "x");
             ShellIntegration.Register(exe);
             Check("registered", ShellIntegration.IsRegistered());
+            MenuIcons(dir);
             using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\*\shell\SparkZip.1Extract"))
             {
                 string at = k == null ? null : k.GetValue("AppliesTo") as string;
