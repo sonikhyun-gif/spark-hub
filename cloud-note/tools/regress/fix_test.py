@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """오류 접수(계약 v3) 시험. spark-fix 서버 코드를 시험용 DB·포트로 따로 띄워서 쓴다(dev CA, dev·prod DB 는 건드리지 않는다).
 화면 코드(app/js/fix.js)를 브라우저에서 돌리고, 기기 키(네이티브 부분)는 이 스크립트가 대신한다."""
-import base64, json, os, subprocess, sys, tempfile, time, urllib.request, urllib.error
+import base64, json, os, sqlite3, subprocess, sys, tempfile, time, urllib.request, urllib.error
 from pathlib import Path
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -52,12 +52,16 @@ native.crash = 'panic: 시험용 네이티브 오류\n  at main.rs:1'
 
 INIT = """window.__fixDebug = true; window.__TAURI__ = { core: { invoke: async (cmd, args) => { const r = await window.__native(cmd, args || {}); if ('err' in r) throw r.err; return r.ok; } } };"""
 
+DB = {'path': ''}
 def reports():
-    with urllib.request.urlopen('http://127.0.0.1:%d/api/reports?app=cloudnote-pc' % WEB + '', timeout=5) as r: return json.load(r)['items']
+    # 서버의 조회 화면은 관리자 로그인이 필요해졌다(spark-fix 0.2.0). 시험용 DB 를 바로 읽는다. 새것이 먼저.
+    with sqlite3.connect('file:%s?mode=ro' % DB['path'], uri=True) as c:
+        return [{'summary': r[0]} for r in c.execute("select summary from reports where app = 'cloudnote-pc' order by rowid desc")]
 
 def main():
     py = FIX / '.venv/bin/python'
     tmp = tempfile.mkdtemp(prefix='cloudnote-fix-')
+    DB['path'] = tmp + '/reports.db'
     env = {**os.environ, 'APP_ENV': 'dev', 'WEB_PORT': str(WEB), 'PUBLIC_PORT': str(PUB), 'REPORTS_DB': tmp + '/reports.db', 'CA_DIR': str(FIX / 'data/state/ca'), 'ENROLL_PER_IP_DAY': '1000', 'LOG_DIR': tmp}
     subprocess.run([py, FIX / 'tools/fix_certs.py', '--db', tmp + '/reports.db', 'app-add', 'cloudnote-pc'], env=env, cwd=FIX, check=True, stdout=subprocess.DEVNULL)
     fixsrv = subprocess.Popen([py, '-m', 'backend.app'], env=env, cwd=FIX, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
