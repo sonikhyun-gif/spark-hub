@@ -1,7 +1,9 @@
 // 오류 접수 (spark-fix 계약 v3). 설치한 앱에서만 동작한다.
 // 기기마다 키 쌍을 만들고(비밀키는 Android Keystore·Windows CNG 밖으로 나가지 않는다) 인증서를 받아,
 // 보관해 둔 오류를 다음 실행 때 서명해서 보낸다. 앱에는 CA 인증서(공개, fix-ca.json)만 들어 있다.
-// 신고에는 노트 내용을 넣지 않는다(오류 문구와 코드 위치만).
+// 신고에는 노트 내용을 넣지 않는다(오류 문구와 코드 위치만). 경로와 메일 주소는 보관하기 전에 지운다.
+// 사용자가 설정에서 직접 적어 보내는 「오류 신고」(operation: user-report)도 같은 길로 간다.
+// 쌓아 두는 것의 상한: 못 보낸 신고 20건·30일, 최근 동작 30줄. 넘으면 오래된 것부터 지운다.
 import { http, platform, fixKey, update } from './bridge.js';
 
 const APP = platform === 'pc' ? 'cloudnote-pc' : 'cloudnote';
@@ -9,6 +11,7 @@ const ENROLL = 'https://update.sonic.pe.kr/api/fix/enroll';
 const REPORT = 'https://fix.sonic.pe.kr/api/reports';
 const K = { device: 'fix.device', cert: 'fix.cert', expires: 'fix.expires', queue: 'fix.queue' };
 const MAX_QUEUE = 20, MAX_PER_RUN = 5, RENEW_MS = 30 * 86400e3;
+const MAX_AGE = 30 * 86400e3, MAX_MARKS = 30, MAX_TEXT = 2000;
 
 // ---------- 바이트·DER ----------
 const te = new TextEncoder();
@@ -55,7 +58,27 @@ const hasOrg = (subject, app) => kids(subject).some(set => kids(set).some(a => {
 const get = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const put = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* 저장 못 하면 다음에 다시 */ } };
 const queue = () => { try { return JSON.parse(get(K.queue) || '[]'); } catch { return []; } };
-const saveQueue = q => put(K.queue, JSON.stringify(q.slice(-MAX_QUEUE)));
+const fresh = r => !(Date.now() - Date.parse(r.time) > MAX_AGE);   // 시각을 못 읽으면 남긴다
+const saveQueue = q => put(K.queue, JSON.stringify(q.filter(fresh).slice(-MAX_QUEUE)));
+
+// ---------- 내용 가리기 · 최근 동작 ----------
+// 경로, 파일 주소, 메일 주소를 지운다. 코드 위치(https://localhost/js/main.js:12)는 남긴다.
+export function scrub(s) {
+  return String(s ?? '')
+    .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[메일]')
+    .replace(/\b(content|file):\/\/[^\s"'<>)]+/gi, '[경로]')
+    .replace(/\b[A-Za-z]:[\\/][^\s"'<>|*?]*/g, '[경로]')
+    .replace(/\\\\[^\s"'<>|*?]+/g, '[경로]')
+    .replace(/(^|[^\w/.:])\/(storage|sdcard|data|mnt|home|Users|private|var)\/[^\s"'<>)]*/g, '$1[경로]');
+}
+// 최근에 한 동작의 이름(단추 id 같은 것)만 시각과 함께 남긴다. 내용은 남기지 않는다. 메모리에만 있고 앱을 끄면 사라진다.
+const marks = [];
+export function mark(name) {
+  marks.push(new Date().toTimeString().slice(0, 8) + ' ' + String(name).slice(0, 40));
+  if (marks.length > MAX_MARKS) marks.splice(0, marks.length - MAX_MARKS);
+}
+const recent = () => marks.join('\n');
+addEventListener('click', ev => { const b = ev.target?.closest?.('button[id],[data-click]'); if (b) mark(b.id || b.dataset.click); }, true);
 
 // ---------- 오류 기록 ----------
 let info = { version: '', os: '', machine: '' }, noted = 0;
@@ -67,13 +90,36 @@ function isoNow() {
 // 오류 하나를 보관한다. kind: 'crash'(예상 못 한 오류) | 'operation'(하던 작업 실패)
 export function noteError(kind, operation, summary, detail = '') {
   if (!fixKey || noted >= MAX_PER_RUN) return;
-  summary = cut(summary, 200).trim();
+  summary = cut(scrub(summary), 200).trim();
   if (!summary) return;
   const q = queue();
   if (q.some(r => r.summary === summary && r.operation === operation)) return;   // 같은 오류는 한 번만
   noted++;
-  q.push({ id: crypto.randomUUID(), app: APP, version: info.version, os: info.os, machine: info.machine, time: isoNow(), kind, operation, summary, detail: cut(detail, 8000), log: '' });
+  q.push({ id: crypto.randomUUID(), app: APP, version: info.version, os: info.os, machine: info.machine, time: isoNow(), kind, operation, summary, detail: cut(scrub(detail), 8000), log: recent() });
   saveQueue(q);
+}
+// 사용자가 직접 보내는 신고. state 는 화면이 주는 상태 요약(설정의 켜짐·꺼짐 정도)이다.
+// 보낼 것을 그대로 만들어 돌려주므로, 보내기 전에 같은 것을 화면에 보여 줄 수 있다.
+export function userReportDraft(text, state = '') {
+  const t = cut(scrub(text).trim(), MAX_TEXT);
+  return { id: crypto.randomUUID(), app: APP, version: info.version, os: info.os, machine: info.machine, time: isoNow(), kind: 'operation', operation: 'user-report',
+    summary: cut(t.replace(/\s+/g, ' '), 300), detail: cut(t + (state ? '\n\n[상태]\n' + scrub(state) : ''), 8000), log: recent() };
+}
+// 돌려주는 값: 'sent'(서버가 받았다고 답함) | 'queued'(보관해 두었고 연결되면 보냄)
+export async function userReport(text, state = '') {
+  if (!fixKey) throw new Error('설치한 앱에서만 보낼 수 있습니다.');
+  const r = userReportDraft(text, state);
+  if (!r.summary) throw new Error('내용을 적어 주세요.');
+  saveQueue([...queue(), r]);
+  try {
+    if (!ca || !pub) return 'queued';
+    await ensureCert();
+    let st = await send(r);
+    if (st === 401) { await ensureCert(true); st = await send(r); }
+    if (st !== 200 && st !== 201) return 'queued';
+    saveQueue(queue().filter(x => x.id !== r.id));
+    return 'sent';
+  } catch { return 'queued'; }
 }
 // 보관해 둔 것을 지금 보낸다(보통은 다음에 앱을 켤 때 보낸다). 등록이 끝난 뒤에만 된다.
 export const fixFlush = () => (ca && pub ? flush() : Promise.resolve()).catch(() => {});
