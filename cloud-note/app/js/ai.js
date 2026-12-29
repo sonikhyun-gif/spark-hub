@@ -47,10 +47,10 @@ export const sparkCheck = async ai => sparkReq({ url: (ai.url || AI_URL).replace
 export const phoneAiStatus = () => phoneAi ? phoneAi.status() : Promise.resolve('none');
 
 // 지시문과 글을 AI에 넘긴다. { text, by: 'phone' | 'spark' }
-async function ask(system, text) {
+async function ask(system, text, sparkOnly = false) {
   const c = await conf();
   let phoneErr = null;
-  if (phoneAi && c.phoneFirst && text.length <= NANO_MAX) {
+  if (!sparkOnly && phoneAi && c.phoneFirst && text.length <= NANO_MAX) {
     const st = await phoneAi.status();
     if (st === 'available') {
       try {
@@ -59,13 +59,15 @@ async function ask(system, text) {
       } catch (e) { phoneErr = e; }
     } else if (st === 'downloadable') phoneAi.download();   // 다음부터 쓸 수 있게 받아 둔다
   }
-  if (!c.token) throw new Error(phoneErr ? '폰 AI가 답하지 못했습니다: ' + phoneErr.message : phoneAi && text.length <= NANO_MAX ? '이 기기의 폰 AI를 아직 쓸 수 없습니다. 설정의 AI에 Spark 접속 암호를 넣으면 Spark로 처리합니다.' : '설정의 AI에 Spark 접속 암호를 넣어 주세요.');
+  if (!c.token) throw new Error(sparkOnly ? '설정의 AI에 Spark 접속 암호를 넣어 주세요.' : phoneErr ? '폰 AI가 답하지 못했습니다: ' + phoneErr.message : phoneAi && text.length <= NANO_MAX ? '이 기기의 폰 AI를 아직 쓸 수 없습니다. 설정의 AI에 Spark 접속 암호를 넣으면 Spark로 처리합니다.' : '설정의 AI에 Spark 접속 암호를 넣어 주세요.');
   let r;
   try { r = await sparkReq(c, '/v1/ask', { method: 'POST', body: JSON.stringify({ system, prompt: text }) }); }
   catch (e) { throw new Error(e.status ? e.message : 'Spark에 연결하지 못했습니다: ' + e.message); }
   if (!r?.text) throw new Error('Spark가 빈 답을 보냈습니다.');
   return { text: r.text.trim(), by: 'spark' };
 }
+// 정해진 작업이 아닌 지시문으로 Spark의 Claude에 묻는다. 녹음 중 제안은 빨라야 해서 폰 AI를 거치지 않는다(사용자 결정 2026-12-30).
+export const askClaude = (system, text) => ask(system + RULE, text, true);
 export async function runAi(taskId, text) {
   const task = TASKS.find(t => t.id === taskId);
   text = (text || '').trim();
