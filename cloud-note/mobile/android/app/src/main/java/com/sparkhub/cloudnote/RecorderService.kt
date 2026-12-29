@@ -19,7 +19,9 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.SystemClock
@@ -52,7 +54,7 @@ import org.json.JSONObject
  * 녹음 한 번의 상태. 화면(RecorderPlugin)이 주기적으로 읽어 간다.
  * 받아쓴 문장은 메모리와 함께 곁 파일(<id>.jsonl)에도 바로 적어, 앱이 죽어도 다음에 켤 때 되살린다.
  */
-class RecSession(val id: String, val noteId: String, val subId: String, val lang: String, val dir: File) {
+class RecSession(val id: String, val noteId: String, val subId: String, val lang: String, val dir: File, sidecar: Boolean = true) {
     class Seg(val t: Long, val x: String)
 
     val startedAt = System.currentTimeMillis()
@@ -67,16 +69,19 @@ class RecSession(val id: String, val noteId: String, val subId: String, val lang
     @Volatile var error = ""            // 녹음 자체가 실패한 까닭
     val trace = CopyOnWriteArrayList<String>()
     val done = CountDownLatch(1)
-    private val side = FileWriter(File(dir, "$id.jsonl"), true)
+    // 저장된 녹음을 다시 받아쓸 때는 곁 파일을 쓰지 않는다(sidecar = false).
+    private val side = if (sidecar) FileWriter(File(dir, "$id.jsonl"), true) else null
+    /** 다시 받아쓸 때는 벽시계 대신 소리 파일 안의 위치를 시각으로 쓴다. */
+    @Volatile var clock: (() -> Long)? = null
 
     init {
         line(JSONObject().put("id", id).put("noteId", noteId).put("subId", subId).put("at", startedAt))
     }
 
-    fun elapsed() = SystemClock.elapsedRealtime() - t0
+    fun elapsed() = clock?.invoke() ?: (SystemClock.elapsedRealtime() - t0)
 
     @Synchronized private fun line(o: JSONObject) {
-        try { side.write(o.toString() + "\n"); side.flush() } catch (e: IOException) { /* 디스크가 찼을 때. 메모리에는 남는다 */ }
+        try { side?.write(o.toString() + "\n"); side?.flush() } catch (e: IOException) { /* 디스크가 찼을 때. 메모리에는 남는다 */ }
     }
 
     fun add(t: Long, text: String) {
@@ -110,7 +115,7 @@ class RecSession(val id: String, val noteId: String, val subId: String, val lang
 
     fun end() {
         line(JSONObject().put("end", elapsed()).put("engine", engine).put("note", note).put("trace", trace.joinToString("\n")))
-        try { side.close() } catch (e: IOException) { /* 이미 닫힘 */ }
+        try { side?.close() } catch (e: IOException) { /* 이미 닫힘 */ }
     }
 }
 
@@ -123,8 +128,13 @@ class RecorderService : Service() {
     companion object {
         const val ACTION_START = "com.sparkhub.cloudnote.REC_START"
         const val ACTION_STOP = "com.sparkhub.cloudnote.REC_STOP"
+        const val ACTION_HOLD = "com.sparkhub.cloudnote.SYNC_HOLD"         // 화면을 떠난 뒤에도 클라우드에 올리기를 마칠 때까지 앱을 살려 둔다
+        const val ACTION_RELEASE = "com.sparkhub.cloudnote.SYNC_RELEASE"
+        private const val HOLD_MS = 20 * 60_000L
+        @Volatile var alive = false
         private const val RATE = 16000
         private const val CHANNEL = "rec"
+        private const val CHANNEL_SYNC = "sync"
         private const val NOTE_ID = 4711
 
         @Volatile var session: RecSession? = null
@@ -147,6 +157,8 @@ class RecorderService : Service() {
         when (intent?.action) {
             ACTION_START -> begin(intent)
             ACTION_STOP -> finish()
+            ACTION_HOLD -> hold()
+            ACTION_RELEASE -> release()
             else -> if (session == null) stopSelf()
         }
         return START_NOT_STICKY
@@ -169,6 +181,50 @@ class RecorderService : Service() {
         val speech = scope.launch { speechLoop(s) }
         worker = thread(name = "rec-audio") { record(s, speech) }
     }
+
+    // ---------- 올리기를 마칠 때까지 살려 두기 ----------
+    // 동기화는 앱 화면(웹뷰) 안에서 돈다. 화면을 끄거나 다른 앱으로 가도 이 서비스가 떠 있으면 앱이 멈추지 않아 올리기가 이어진다.
+    // 화면 쪽이 다 올렸다고 알리면 내린다. 알림이 오지 않아도 20분 뒤에는 스스로 내린다.
+    private val main = Handler(Looper.getMainLooper())
+    private var holdWake: PowerManager.WakeLock? = null
+    private val expire = Runnable { release() }
+
+    private fun hold() {
+        main.removeCallbacks(expire)
+        main.postDelayed(expire, HOLD_MS)
+        if (session?.running == true) return   // 녹음 중이면 이미 떠 있다. 녹음이 끝나면 이어서 붙든다
+        try {
+            ServiceCompat.startForeground(this, NOTE_ID, syncNotification(),
+                if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
+        } catch (e: Exception) {
+            release(); return   // 백그라운드에서는 시작이 막힐 수 있다. 다음에 앱을 켤 때 이어 올린다
+        }
+        if (holdWake == null) holdWake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cloudnote:sync")
+        holdWake?.let { if (it.isHeld) it.release(); it.acquire(HOLD_MS) }
+    }
+
+    private fun release() {
+        main.removeCallbacks(expire)
+        holdWake?.let { if (it.isHeld) it.release() }
+        if (session?.running == true) return
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun syncNotification(): Notification {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CHANNEL_SYNC, "클라우드에 올리기", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(this, CHANNEL_SYNC)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("클라우드 노트")
+            .setContentText("노트와 녹음을 클라우드에 올리는 중입니다.")
+            .setOngoing(true).setContentIntent(open)
+            .build()
+    }
+
+    override fun onCreate() { super.onCreate(); alive = true }
 
     private fun finish() {
         val s = session
@@ -254,9 +310,8 @@ class RecorderService : Service() {
             toM4a(aac, File(s.dir, s.id + ".m4a"))
             s.end()
             try { wake?.release() } catch (e: Exception) { /* 이미 풀림 */ }
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             s.done.countDown()
-            stopSelf()
+            main.post { hold() }   // 녹음 파일과 전사가 클라우드에 올라갈 때까지 떠 있는다
         }
     }
 
@@ -364,6 +419,9 @@ class RecorderService : Service() {
     }
 
     override fun onDestroy() {
+        alive = false
+        main.removeCallbacks(expire)
+        holdWake?.let { if (it.isHeld) it.release() }
         session?.running = false
         scope.cancel()
         super.onDestroy()
@@ -372,40 +430,68 @@ class RecorderService : Service() {
 
 /**
  * 작게 들어온 목소리를 키운다. 멀리 앉은 사람의 말도 받아쓰기가 알아듣고, 녹음을 들을 때도 잘 들리게 한다.
- * 말소리가 있는 조각의 크기를 보고 배율을 천천히 올리고(최대 12배), 소리가 커져 깨질 것 같으면 바로 내린다.
- * 조용한 구간에서는 배율을 바꾸지 않아, 말이 없을 때 잡음만 점점 커지는 일을 막는다.
+ * 소리녹음 앱(kr.soundrec.lite)의 Agc 와 같은 방식이다.
+ * - 말소리 구간(바닥 잡음보다 10dB 이상 큰 소리)의 크기를 보고 목표 크기(-20dBFS)에 맞춰 천천히 키운다(초당 최대 +10dB, 최대 16배 = +24dB).
+ * - 소리가 커지면 바로 줄인다. 너무 큰 소리는 절반까지 줄인다.
+ * - 말 사이의 조용한 구간은 6dB 덜 키워 쉬익 하는 잡음이 커지지 않게 한다.
+ * - 100ms 조각 안에서 배율을 부드럽게 바꾸고, 꼭대기가 -1dBFS 를 넘으면 부드럽게 눌러 찢어지는 소리를 막는다.
  */
-class AutoGain {
-    private var g = 1f
+class AutoGain(private val rate: Int = 16000) {
+    private var gain = 1.0      // 말소리에 쓸 배율
+    private var applied = 1.0   // 직전 조각 끝에서 실제로 쓴 배율(조각 사이 이음새를 부드럽게)
+    private var primed = false
+    private var floor = -1.0    // 바닥 잡음 크기. 조용한 조각에서 바로 내려가고 초당 2dB 씩만 올라간다
+
+    private fun clamp(g: Double) = g.coerceIn(MIN, MAX)
+
     fun apply(buf: ByteArray, len: Int) {
         val n = len / 2
-        if (n == 0) return
-        var sum = 0.0
-        var peak = 0
-        for (i in 0 until n) {
-            val v = (buf[2 * i + 1].toInt() shl 8) or (buf[2 * i].toInt() and 0xFF)
-            sum += v.toDouble() * v
-            val a = if (v < 0) -v else v
-            if (a > peak) peak = a
-        }
-        val rms = Math.sqrt(sum / n).toFloat()
-        if (rms > NOISE) {
-            val want = (TARGET / rms).coerceIn(1f, MAX)
-            g += (want - g) * if (want > g) 0.08f else 0.3f   // 올릴 때는 1~2초에 걸쳐, 내릴 때는 빨리
-        }
-        if (peak * g > LIMIT) g = (LIMIT / peak).coerceAtLeast(1f)   // 깨지기 전에 바로 낮춘다
-        if (g <= 1.01f) return
-        for (i in 0 until n) {
-            val v = (buf[2 * i + 1].toInt() shl 8) or (buf[2 * i].toInt() and 0xFF)
-            val o = (v * g).toInt().coerceIn(-32768, 32767)
-            buf[2 * i] = o.toByte(); buf[2 * i + 1] = (o shr 8).toByte()
+        val sub = maxOf(1, rate / 10)
+        var off = 0
+        while (off < n) {
+            val end = minOf(n, off + sub)
+            var sum = 0.0
+            var peak = 0
+            for (i in off until end) {
+                val v = (buf[2 * i + 1].toInt() shl 8) or (buf[2 * i].toInt() and 0xFF)
+                sum += v.toDouble() * v
+                val a = if (v < 0) -v else v
+                if (a > peak) peak = a
+            }
+            val cnt = end - off
+            val rms = Math.sqrt(sum / cnt)
+            val sec = cnt / rate.toDouble()
+            floor = if (floor < 0) minOf(rms, THR) else minOf(rms, floor * Math.pow(10.0, 2.0 * sec / 20))
+            val loud = rms >= THR && rms >= maxOf(floor, 1.0) * 3.16
+            if (loud) {
+                val want = clamp(TARGET / maxOf(rms, 1.0))
+                gain = if (!primed) { primed = true; want }
+                else if (want < gain) maxOf(want, gain * 0.5)                           // 커지는 소리는 빨리 따라간다
+                else minOf(want, gain * Math.pow(10.0, UP_DB_PER_SEC * sec / 20))       // 키우는 것은 천천히
+            }
+            var g = if (loud) gain else maxOf(1.0, gain * 0.5)
+            if (peak > 0) g = minOf(g, LIMIT / peak)
+            val from = applied
+            for (i in off until end) {
+                val v = (buf[2 * i + 1].toInt() shl 8) or (buf[2 * i].toInt() and 0xFF)
+                var x = v * (from + (g - from) * ((i - off + 1) / cnt.toDouble()))
+                val a = Math.abs(x)
+                if (a > LIMIT) { val room = 32767 - LIMIT; val y = LIMIT + room * Math.tanh((a - LIMIT) / room); x = if (x < 0) -y else y }
+                val o = Math.round(x).toInt().coerceIn(-32768, 32767)
+                buf[2 * i] = o.toByte(); buf[2 * i + 1] = (o shr 8).toByte()
+            }
+            applied = g
+            off = end
         }
     }
+
     private companion object {
-        const val TARGET = 3300f   // 맞추려는 말소리 크기(최대의 약 10%, -20dB)
-        const val NOISE = 60f      // 이보다 작으면 말이 없는 것으로 본다
-        const val MAX = 12f
-        const val LIMIT = 29000f
+        const val TARGET = 32768 * 0.1      // -20dBFS
+        const val MAX = 16.0                // +24dB
+        const val MIN = 0.5                 // -6dB
+        const val LIMIT = 32768 * 0.891     // -1dBFS
+        const val UP_DB_PER_SEC = 10.0
+        const val THR = 58.0                // -55dBFS. 이보다 작으면 말이 없는 것으로 본다
     }
 }
 

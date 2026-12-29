@@ -15,6 +15,9 @@ const fake = () => {
       if (cmd === 'pending') return { list: R.pend.slice() };
       if (cmd === 'ack') { R.pend = R.pend.filter(p => p.id !== req.id); return {}; }
       if (cmd === 'check') return { text: '기기: 시험' };
+      if (cmd === 'transcribe') { R.redo = { id: req.id, n: 0 }; return {}; }
+      if (cmd === 'tpoll') { const j = R.redo; if (!j) return { running: false }; j.n++; return { id: j.id, running: j.n < 2, done: j.n >= 2, pos: j.n * 30000, dur: 60000, engine: 'basic', note: '', trace: '', partial: '', segs: req.from === 0 ? [{ t: 1000, x: '다시 받아쓴 첫 문장입니다' }] : [] }; }
+      if (cmd === 'tcancel') { R.redo = null; return {}; }
       if (cmd === 'file') return { exists: !R.running, path: '/x/' + req.id + '.m4a', size: 10 };
       return {};
     }
@@ -79,6 +82,14 @@ for (const [label, vp] of [['phone', { width: 400, height: 860 }], ['pc', { widt
     ok('다시 켠 뒤 딸린 노트 둘', (await pg.$$('#subs button')).length === 2);
     await pg.click('#subs button >> nth=0'); await pg.waitForTimeout(400);
     ok('고친 전사가 남음', (await pg.innerText('#sub-text')).includes('(고침)'));
+    // 저장된 녹음 다시 받아쓰기: 끝까지 되면 전사 글이 바뀌고, 회의록이 이미 있으면 또 만들지 않는다
+    ok('다시 받아쓰기 버튼과 안내 보임', await pg.isVisible('#sub-redo') && await pg.isVisible('#sub-hint'));
+    await pg.click('#sub-redo'); await pg.click('#confirm-ok'); await pg.waitForTimeout(2600);
+    ok('다시 받아쓴 글로 바뀜', (await pg.innerText('#sub-text')).includes('[00:01] 다시 받아쓴 첫 문장입니다') && !(await pg.innerText('#sub-text')).includes('(고침)'));
+    ok('회의록을 또 만들지 않음', (await pg.$$('#subs button')).length === 2);
+    // 줄 앞의 시각을 누르면 그 부분부터 재생
+    await pg.evaluate(() => { const l = document.querySelector('#sub-text > div'), r = document.createRange(); r.setStart(l.firstChild, 2); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.querySelector('#sub-text').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    ok('시각을 누르면 그 위치로', await pg.evaluate(() => { const a = document.querySelector('#sub-audio'); return a.currentTime === 1 || a.__seek === 1; }));
     // 앱이 죽은 사이 끝난 녹음 되살리기
     const ids = await pg.evaluate(async () => { const d = await new Promise(r => { const q = indexedDB.open('cloudnote'); q.onsuccess = () => r(q.result); }); return new Promise(r => { const q = d.transaction('notes').objectStore('notes').getAll(); q.onsuccess = () => r(q.result.filter(n => !n.parent).map(n => n.id)); }); });
     await pg.addInitScript(id => { __R.pend.push({ id: 'zz1', noteId: id, subId: '', at: Date.now() - 3600e3, ms: 30000, segs: [{ t: 500, x: '죽기 전에 받아쓴 말' }] }); }, ids[0]);

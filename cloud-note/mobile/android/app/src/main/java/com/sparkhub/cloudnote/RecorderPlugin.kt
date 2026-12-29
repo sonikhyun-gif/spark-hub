@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -163,6 +164,63 @@ class RecorderPlugin : Plugin() {
             val text = try { sttCheck(context, call.getString("lang", "ko-KR") ?: "ko-KR") } catch (e: Throwable) { "점검 실패: " + (e.message ?: e.javaClass.simpleName) }
             call.resolve(JSObject().put("text", text + "\n마이크 권한: " + getPermissionState("mic")))
         }
+    }
+
+    private fun holdService(action: String) {
+        val i = Intent(context, RecorderService::class.java).setAction(action)
+        try {
+            if (RecorderService.alive) context.startService(i)
+            else if (action == RecorderService.ACTION_HOLD) ContextCompat.startForegroundService(context, i)
+        } catch (e: Exception) { /* 백그라운드에서는 시작이 막힐 수 있다. 다음에 앱을 켤 때 이어 올린다 */ }
+    }
+
+    /** 화면을 떠나는 순간: 클라우드에 올리기를 마칠 때까지 앱이 멈추지 않게 붙든다. 화면 쪽이 release 로 푼다. */
+    override fun handleOnPause() {
+        super.handleOnPause()
+        if (holdOnPause) holdService(RecorderService.ACTION_HOLD)
+    }
+
+    @Volatile private var holdOnPause = false
+
+    /** { on } 클라우드가 연결돼 있을 때만 화면을 떠날 때 붙들게 한다. */
+    @PluginMethod
+    fun autoHold(call: PluginCall) { holdOnPause = call.getBoolean("on", false) ?: false; call.resolve() }
+
+    @PluginMethod
+    fun hold(call: PluginCall) { holdService(RecorderService.ACTION_HOLD); call.resolve() }
+
+    @PluginMethod
+    fun release(call: PluginCall) { holdService(RecorderService.ACTION_RELEASE); call.resolve() }
+
+    /** { id, lang } 저장된 녹음 파일을 폰 안에서 다시 받아쓰기 시작한다. 원본 파일은 읽기만 한다. */
+    @PluginMethod
+    fun transcribe(call: PluginCall) {
+        val f = audio(call) ?: return
+        if (RecorderService.session?.running == true) { call.reject("녹음 중에는 다시 받아쓸 수 없습니다. 녹음을 끝낸 뒤 해 주세요."); return }
+        Transcriber.start(context, call.getString("id") ?: "", f, call.getString("lang", "ko-KR") ?: "ko-KR")
+        keepScreen(true)
+        call.resolve()
+    }
+
+    /** { from } -> { id, running, done, pos, dur, engine, note, trace, partial, segs } 다시 받아쓰기의 진행 상태 */
+    @PluginMethod
+    fun tpoll(call: PluginCall) {
+        val j = Transcriber.job
+        if (j == null) { call.resolve(JSObject().put("running", false)); return }
+        val from = call.getInt("from", 0) ?: 0
+        val arr = JSONArray()
+        val all = j.s.segs
+        for (i in from until all.size) arr.put(JSONObject().put("t", all[i].t).put("x", all[i].x))
+        if (!j.running) keepScreen(false)
+        call.resolve(JSObject().put("id", j.s.id).put("running", j.running).put("done", j.finished).put("pos", j.pos()).put("dur", j.durMs)
+            .put("engine", j.s.engine).put("note", j.s.note).put("trace", j.s.trace.joinToString("\n")).put("partial", j.s.partial).put("segs", arr))
+    }
+
+    @PluginMethod
+    fun tcancel(call: PluginCall) {
+        Transcriber.cancel()
+        keepScreen(false)
+        call.resolve()
     }
 
     /** { id, offset, len } -> { b64 } 녹음 파일의 한 부분. 클라우드에 조각으로 올릴 때 쓴다. */
