@@ -189,6 +189,7 @@
         <div class="sub-head">
           <strong id="sub-title"></strong>
           <span class="grow"></span>
+          <button id="sub-redo" type="button" hidden>다시 받아쓰기</button>
           <button id="sub-minutes" type="button" hidden>회의록 만들기</button>
           <button id="sub-fetch" type="button" hidden>녹음 받기</button>
           <button id="sub-share" type="button" hidden>녹음 파일 보내기</button>
@@ -196,6 +197,7 @@
           <button id="sub-close" type="button" class="icon" aria-label="닫기">✕</button>
         </div>
         <audio id="sub-audio" controls preload="metadata" hidden></audio>
+        <p id="sub-hint" class="hint" hidden>줄 앞의 [시각]을 누르면 그 부분부터 들립니다. 들으면서 글을 바로 고칠 수 있습니다.</p>
         <div id="sub-text" contenteditable="true" spellcheck="false"></div>
         <div id="sub-partial" hidden></div>
       </div>

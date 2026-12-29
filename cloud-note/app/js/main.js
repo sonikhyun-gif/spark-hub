@@ -1188,6 +1188,7 @@ function showSub(n) {
   subText.replaceChildren(sanitize(recording ? segsHtml(live.segs) : n.html));
   $('#sub-partial').hidden = true;
   $('#sub-minutes').hidden = n.kind !== 'transcript' || recording;
+  $('#sub-redo').hidden = true; $('#sub-hint').hidden = true; showRx();
   $('#sub-del').hidden = recording;
   $('#sub-share').hidden = true; $('#sub-fetch').hidden = true; clearAudio();
   if (n.rec?.id && !recording) localAudio(n.rec).then(a => { if (sub === n) playAudio(n, a); }).catch(() => {});
@@ -1226,6 +1227,8 @@ function playAudio(n, a) {
   if (a) {
     clearAudio(); if (!a.native) audioUrl = a.url;
     subAudio.src = a.url; subAudio.hidden = false; fetchBtn.hidden = true; $('#sub-share').hidden = !a.native;
+    $('#sub-hint').hidden = n.kind !== 'transcript';
+    $('#sub-redo').hidden = !(a.native && recorder?.transcribe && n.kind === 'transcript'); showRx();
     return;
   }
   fetchBtn.hidden = false; fetchBtn.disabled = !n.rec.parts;
@@ -1239,6 +1242,68 @@ $('#sub-fetch').addEventListener('click', async () => {
     if (sub === n) playAudio(n, a);
   } catch (e) { toast(e.message, 7000); if (sub === n) playAudio(n, null); }
 });
+// 들으면서 고치기: 줄 맨 앞의 [시각]을 누르면 녹음을 그 부분부터 튼다. 글은 그대로 고칠 수 있다.
+subText.addEventListener('click', () => {
+  if (subAudio.hidden || sub?.kind !== 'transcript') return;
+  const sel = getSelection(); if (!sel.isCollapsed || !sel.anchorNode || !subText.contains(sel.anchorNode)) return;
+  let line = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+  while (line && line.parentElement !== subText) line = line.parentElement;
+  const m = line?.textContent.match(/^\[(?:(\d+):)?(\d{1,2}):(\d{2})\]/); if (!m) return;
+  const r = document.createRange(); r.setStart(line, 0); r.setEnd(sel.anchorNode, sel.anchorOffset);
+  if (r.toString().length > m[0].length) return;   // 시각이 아니라 글을 눌렀다
+  subAudio.currentTime = (+m[1] || 0) * 3600 + +m[2] * 60 + +m[3];
+  subAudio.play().catch(() => {});
+});
+// ---------- 저장된 녹음 다시 받아쓰기 (Android) ----------
+// 받아쓰지 못했거나 잘못 받아쓴 녹음을 폰 안의 받아쓰기로 처음부터 다시 옮긴다. 녹음 파일은 그대로 두고, 끝까지 되었을 때만 전사 글을 바꾼다.
+let rx = null, rxTimer = 0;   // { subId, recId, segs }
+function showRx(r) {
+  const b = $('#sub-redo'), mine = rx && sub?.id === rx.subId;
+  b.textContent = mine ? '받아쓰기 멈추기' : '다시 받아쓰기';
+  b.disabled = !!rx && !mine;
+  if (!mine) return;
+  const p = $('#sub-partial'); p.hidden = false;
+  p.textContent = r ? `다시 받아쓰는 중 ${fmtMs(r.pos)} / ${fmtMs(r.dur)} · ${rx.segs.length}문장` + (r.engine === 'downloading' ? ' · 받아쓰기 모델을 받는 중' : '') + (r.partial || rx.segs.at(-1)?.x ? '\n' + (r.partial || rx.segs.at(-1).x) : r.note ? '\n' + r.note : '')
+    : '다시 받아쓰기를 준비하는 중… 앱을 켜 둔 채로 두세요.';
+}
+$('#sub-redo').addEventListener('click', async () => {
+  const n = sub; if (!n?.rec?.id) return;
+  if (rx) { if (rx.subId !== n.id) return; clearTimeout(rxTimer); rx = null; await recorder.tcancel().catch(() => {}); showSub(n); toast('다시 받아쓰기를 멈췄습니다. 전사 글은 그대로입니다.', 4000); return; }
+  if (live) { toast('녹음 중에는 다시 받아쓸 수 없습니다.', 4000); return; }
+  await flushSub();
+  const min = Math.max(1, Math.round((n.rec.ms || 0) / 120000));
+  if (!await confirmBox((plain(n).trim() ? '끝까지 받아쓰면 지금 적힌 글이 새로 받아쓴 글로 바뀝니다. 직접 고친 내용도 바뀝니다.\n' : '') + `녹음 길이의 절반쯤(약 ${min}분) 걸리고, 그동안 앱을 켜 두어야 합니다. 소리는 휴대폰 밖으로 나가지 않고 녹음 파일은 그대로 둡니다.`, '다시 받아쓰기')) return;
+  try { await recorder.transcribe(n.rec.id, loadSettings().recLang || 'ko-KR'); } catch (e) { toast(e.message, 6000); return; }
+  rx = { subId: n.id, recId: n.rec.id, segs: [] };
+  showRx(); pollRx();
+});
+async function pollRx() {
+  clearTimeout(rxTimer);
+  if (!rx) return;
+  let r;
+  try { r = await recorder.tpoll(rx.segs.length); } catch { rxTimer = setTimeout(pollRx, 2000); return; }
+  if (!rx) return;
+  if (r.id !== rx.recId) { rx = null; if (sub) showSub(sub); return; }
+  if (r.segs?.length) rx.segs.push(...r.segs);
+  if (r.running) { showRx(r); rxTimer = setTimeout(pollRx, 1000); return; }
+  const job = rx; rx = null;
+  const n = await getNote(job.subId);
+  if (n && !n.deleted) {
+    if (r.done && job.segs.length) {
+      await addVersion(n);   // 바꾸기 전 글은 버전 기록에 남긴다
+      n.html = segsHtml(job.segs); n.rec = { ...n.rec }; delete n.rec.why;
+      await saveLocal(n); scheduleSync(1000);
+      toast(`다시 받아썼습니다. (${job.segs.length}문장)`, 5000);
+      if (!subsOf(n.parent).some(x => x.kind === 'minutes' && x.src === n.id)) minutesFor(n.id);
+    } else {
+      const why = [r.note, r.trace].filter(Boolean).join('\n').slice(0, 1500) || '받아쓰기 엔진이 아무 글도 내지 않았습니다.';
+      if (!plain(n).trim()) { n.rec = { ...n.rec, why }; await saveLocal(n); }
+      noteError('operation', 'stt-redo', `다시 받아쓰기 실패 (${fmtMs(r.pos)} / ${fmtMs(r.dur)}, ${job.segs.length}문장, 엔진 ${r.engine || '?'}) ${stamp(Date.now())}`, why); fixFlush();
+      toast('다시 받아쓰지 못했습니다. 전사 글은 그대로 두었습니다. ' + (r.note || ''), 9000);
+    }
+    if (sub?.id === n.id) showSub(n);
+  }
+}
 subText.addEventListener('input', () => { if (!sub || live?.subId === sub.id) return; subDirty = true; clearTimeout(subTimer); subTimer = setTimeout(flushSub, 800); });
 $('#sub-close').addEventListener('click', closeSub);
 $('#sub-del').addEventListener('click', async () => {

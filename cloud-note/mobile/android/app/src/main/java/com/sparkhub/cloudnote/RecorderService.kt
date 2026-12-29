@@ -52,7 +52,7 @@ import org.json.JSONObject
  * 녹음 한 번의 상태. 화면(RecorderPlugin)이 주기적으로 읽어 간다.
  * 받아쓴 문장은 메모리와 함께 곁 파일(<id>.jsonl)에도 바로 적어, 앱이 죽어도 다음에 켤 때 되살린다.
  */
-class RecSession(val id: String, val noteId: String, val subId: String, val lang: String, val dir: File) {
+class RecSession(val id: String, val noteId: String, val subId: String, val lang: String, val dir: File, sidecar: Boolean = true) {
     class Seg(val t: Long, val x: String)
 
     val startedAt = System.currentTimeMillis()
@@ -67,16 +67,19 @@ class RecSession(val id: String, val noteId: String, val subId: String, val lang
     @Volatile var error = ""            // 녹음 자체가 실패한 까닭
     val trace = CopyOnWriteArrayList<String>()
     val done = CountDownLatch(1)
-    private val side = FileWriter(File(dir, "$id.jsonl"), true)
+    // 저장된 녹음을 다시 받아쓸 때는 곁 파일을 쓰지 않는다(sidecar = false).
+    private val side = if (sidecar) FileWriter(File(dir, "$id.jsonl"), true) else null
+    /** 다시 받아쓸 때는 벽시계 대신 소리 파일 안의 위치를 시각으로 쓴다. */
+    @Volatile var clock: (() -> Long)? = null
 
     init {
         line(JSONObject().put("id", id).put("noteId", noteId).put("subId", subId).put("at", startedAt))
     }
 
-    fun elapsed() = SystemClock.elapsedRealtime() - t0
+    fun elapsed() = clock?.invoke() ?: (SystemClock.elapsedRealtime() - t0)
 
     @Synchronized private fun line(o: JSONObject) {
-        try { side.write(o.toString() + "\n"); side.flush() } catch (e: IOException) { /* 디스크가 찼을 때. 메모리에는 남는다 */ }
+        try { side?.write(o.toString() + "\n"); side?.flush() } catch (e: IOException) { /* 디스크가 찼을 때. 메모리에는 남는다 */ }
     }
 
     fun add(t: Long, text: String) {
@@ -110,7 +113,7 @@ class RecSession(val id: String, val noteId: String, val subId: String, val lang
 
     fun end() {
         line(JSONObject().put("end", elapsed()).put("engine", engine).put("note", note).put("trace", trace.joinToString("\n")))
-        try { side.close() } catch (e: IOException) { /* 이미 닫힘 */ }
+        try { side?.close() } catch (e: IOException) { /* 이미 닫힘 */ }
     }
 }
 
@@ -372,40 +375,68 @@ class RecorderService : Service() {
 
 /**
  * 작게 들어온 목소리를 키운다. 멀리 앉은 사람의 말도 받아쓰기가 알아듣고, 녹음을 들을 때도 잘 들리게 한다.
- * 말소리가 있는 조각의 크기를 보고 배율을 천천히 올리고(최대 12배), 소리가 커져 깨질 것 같으면 바로 내린다.
- * 조용한 구간에서는 배율을 바꾸지 않아, 말이 없을 때 잡음만 점점 커지는 일을 막는다.
+ * 소리녹음 앱(kr.soundrec.lite)의 Agc 와 같은 방식이다.
+ * - 말소리 구간(바닥 잡음보다 10dB 이상 큰 소리)의 크기를 보고 목표 크기(-20dBFS)에 맞춰 천천히 키운다(초당 최대 +10dB, 최대 16배 = +24dB).
+ * - 소리가 커지면 바로 줄인다. 너무 큰 소리는 절반까지 줄인다.
+ * - 말 사이의 조용한 구간은 6dB 덜 키워 쉬익 하는 잡음이 커지지 않게 한다.
+ * - 100ms 조각 안에서 배율을 부드럽게 바꾸고, 꼭대기가 -1dBFS 를 넘으면 부드럽게 눌러 찢어지는 소리를 막는다.
  */
-class AutoGain {
-    private var g = 1f
+class AutoGain(private val rate: Int = 16000) {
+    private var gain = 1.0      // 말소리에 쓸 배율
+    private var applied = 1.0   // 직전 조각 끝에서 실제로 쓴 배율(조각 사이 이음새를 부드럽게)
+    private var primed = false
+    private var floor = -1.0    // 바닥 잡음 크기. 조용한 조각에서 바로 내려가고 초당 2dB 씩만 올라간다
+
+    private fun clamp(g: Double) = g.coerceIn(MIN, MAX)
+
     fun apply(buf: ByteArray, len: Int) {
         val n = len / 2
-        if (n == 0) return
-        var sum = 0.0
-        var peak = 0
-        for (i in 0 until n) {
-            val v = (buf[2 * i + 1].toInt() shl 8) or (buf[2 * i].toInt() and 0xFF)
-            sum += v.toDouble() * v
-            val a = if (v < 0) -v else v
-            if (a > peak) peak = a
-        }
-        val rms = Math.sqrt(sum / n).toFloat()
-        if (rms > NOISE) {
-            val want = (TARGET / rms).coerceIn(1f, MAX)
-            g += (want - g) * if (want > g) 0.08f else 0.3f   // 올릴 때는 1~2초에 걸쳐, 내릴 때는 빨리
-        }
-        if (peak * g > LIMIT) g = (LIMIT / peak).coerceAtLeast(1f)   // 깨지기 전에 바로 낮춘다
-        if (g <= 1.01f) return
-        for (i in 0 until n) {
-            val v = (buf[2 * i + 1].toInt() shl 8) or (buf[2 * i].toInt() and 0xFF)
-            val o = (v * g).toInt().coerceIn(-32768, 32767)
-            buf[2 * i] = o.toByte(); buf[2 * i + 1] = (o shr 8).toByte()
+        val sub = maxOf(1, rate / 10)
+        var off = 0
+        while (off < n) {
+            val end = minOf(n, off + sub)
+            var sum = 0.0
+            var peak = 0
+            for (i in off until end) {
+                val v = (buf[2 * i + 1].toInt() shl 8) or (buf[2 * i].toInt() and 0xFF)
+                sum += v.toDouble() * v
+                val a = if (v < 0) -v else v
+                if (a > peak) peak = a
+            }
+            val cnt = end - off
+            val rms = Math.sqrt(sum / cnt)
+            val sec = cnt / rate.toDouble()
+            floor = if (floor < 0) minOf(rms, THR) else minOf(rms, floor * Math.pow(10.0, 2.0 * sec / 20))
+            val loud = rms >= THR && rms >= maxOf(floor, 1.0) * 3.16
+            if (loud) {
+                val want = clamp(TARGET / maxOf(rms, 1.0))
+                gain = if (!primed) { primed = true; want }
+                else if (want < gain) maxOf(want, gain * 0.5)                           // 커지는 소리는 빨리 따라간다
+                else minOf(want, gain * Math.pow(10.0, UP_DB_PER_SEC * sec / 20))       // 키우는 것은 천천히
+            }
+            var g = if (loud) gain else maxOf(1.0, gain * 0.5)
+            if (peak > 0) g = minOf(g, LIMIT / peak)
+            val from = applied
+            for (i in off until end) {
+                val v = (buf[2 * i + 1].toInt() shl 8) or (buf[2 * i].toInt() and 0xFF)
+                var x = v * (from + (g - from) * ((i - off + 1) / cnt.toDouble()))
+                val a = Math.abs(x)
+                if (a > LIMIT) { val room = 32767 - LIMIT; val y = LIMIT + room * Math.tanh((a - LIMIT) / room); x = if (x < 0) -y else y }
+                val o = Math.round(x).toInt().coerceIn(-32768, 32767)
+                buf[2 * i] = o.toByte(); buf[2 * i + 1] = (o shr 8).toByte()
+            }
+            applied = g
+            off = end
         }
     }
+
     private companion object {
-        const val TARGET = 3300f   // 맞추려는 말소리 크기(최대의 약 10%, -20dB)
-        const val NOISE = 60f      // 이보다 작으면 말이 없는 것으로 본다
-        const val MAX = 12f
-        const val LIMIT = 29000f
+        const val TARGET = 32768 * 0.1      // -20dBFS
+        const val MAX = 16.0                // +24dB
+        const val MIN = 0.5                 // -6dB
+        const val LIMIT = 32768 * 0.891     // -1dBFS
+        const val UP_DB_PER_SEC = 10.0
+        const val THR = 58.0                // -55dBFS. 이보다 작으면 말이 없는 것으로 본다
     }
 }
 
