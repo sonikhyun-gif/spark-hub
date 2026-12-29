@@ -60,12 +60,14 @@ namespace SparkZip
             y += g3.Height + 10;
 
             var g4 = G("업데이트와 오류 신고");
-            _autoUpd = new CheckBox { Text = "시작할 때 새 버전 확인 (하루 한 번)", Location = new Point(14, 26), AutoSize = true };
+            _autoUpd = new CheckBox { Text = "시작할 때 새 버전 확인", Location = new Point(14, 26), AutoSize = true };
             _report = new CheckBox { Text = "오류가 나면 기록해 두었다가 다음 실행 때 자동으로 보내기", Location = new Point(14, 52), AutoSize = true };
             var logs = new LinkLabel { Text = "오류 기록 폴더 열기", Location = new Point(32, 80), AutoSize = true };
             logs.LinkClicked += (s2, e2) => { System.IO.Directory.CreateDirectory(OpLog.Root); Ui.OpenFolder(OpLog.Root); };
             g4.Height = 108;
-            g4.Controls.AddRange(new Control[] { _autoUpd, _report, logs });
+            var tell = new LinkLabel { Text = "오류 신고 쓰기", Location = new Point(190, 80), AutoSize = true };
+            tell.LinkClicked += (s2, e2) => ReportForm.Open(this);
+            g4.Controls.AddRange(new Control[] { _autoUpd, _report, logs, tell });
             y += g4.Height + 10;
 
             _close = new CheckBox { Text = "작업이 끝나면 진행 창 자동으로 닫기", Location = new Point(24, y), AutoSize = true };
@@ -113,6 +115,7 @@ namespace SparkZip
             Settings.CloseWhenDone = _close.Checked;
             Settings.AutoCheckUpdates = _autoUpd.Checked;
             Settings.SendErrorReports = _report.Checked;
+            Reporter.Tidy(); // turned off: automatic reports still waiting are deleted
             DialogResult = DialogResult.OK;
             Close();
         }

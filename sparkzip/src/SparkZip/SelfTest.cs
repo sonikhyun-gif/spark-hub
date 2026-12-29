@@ -69,6 +69,7 @@ namespace SparkZip
                 Try("install", () => InstallTest(dir, exe));
                 Try("update", () => UpdateTest(dir, exe));
                 Try("error reports", () => ErrorReportTest(dir));
+                ReportTests(dir);
                 Try("ui", () => UiSmoke(dir, src, inputs));
                 Try("cli batch", () => CliBatch(dir, src, exe));
             }
@@ -320,6 +321,166 @@ namespace SparkZip
             Check("uninstall menu", !ShellIntegration.IsRegistered());
         }
 
+        /// <summary>
+        /// "--selftest-report &lt;dir&gt;": the parts about error reports that need neither 7-Zip nor the Windows key store,
+        /// so the build machine (Linux, mono) can run them before a release.
+        /// </summary>
+        public static int RunReportOnly(string dir)
+        {
+            Directory.CreateDirectory(dir);
+            _log = new StreamWriter(Path.Combine(dir, "selftest.log"), false, new UTF8Encoding(false));
+            ReportTests(dir);
+            Log("RESULT: " + _pass + " passed, " + _fail + " failed");
+            _log.Dispose();
+            return _fail;
+        }
+
+        static void ReportTests(string dir)
+        {
+            Try("privacy", PrivacyTest);
+            Try("limits", LimitTest);
+            Try("report window", () => ReportWindowTest(dir));
+        }
+
+        static void PrivacyTest()
+        {
+            Action<string, string, string> gone = (name, text, secret) =>
+            {
+                string c = Privacy.Clean(text, "gildong");
+                foreach (var s in secret.Split('|')) Check("privacy: " + name + " (" + s + ")", c.IndexOf(s, StringComparison.OrdinalIgnoreCase) < 0, c);
+            };
+            gone("user folder", @"열 수 없음 C:\Users\gildong\내 문서\홍길동 계약서 v1.2 최종.docx", "gildong|홍길동|계약서|최종|Users");
+            gone("apostrophe in a folder", @"'C:\Users\kim\John's 급여 대장\.sparkzip-1a2b' 경로에 대한 액세스가 거부되었습니다.", "John|급여|대장");
+            gone("apostrophe in a file name", @"'D:\Bob's 인사 평가 결과.zip' 파일", "Bob|인사|평가|결과");
+            gone("dot in a folder name", @"D:\사업 v1.2 급여 대장 폴더", "사업|급여|대장");
+            gone("dot in the user folder", @"C:\Users\kim.lee\내 문서\급여 대장", "kim|문서|급여|대장");
+            gone("dot in a network folder", @"\\nas01\인사.team\평가 결과", "nas01|인사|평가|결과");
+            gone("other endings", "급여대장.cell 과 도면.dwg", "급여대장|도면");
+            gone("folder without ending", @"D:\사업 자료\2026 급여 대장", "사업|급여|대장");
+            gone("network path", @"\\nas01\인사팀\평가 결과.xlsx 를 열면 멈춰요", "nas01|인사팀|평가|결과");
+            gone("quoted .NET message", @"'C:\Users\gildong\a b.zip' 파일을 찾을 수 없습니다.", "gildong|a b");
+            gone("quoted name", "파일 '견적서 초안.hwp'을(를) 찾을 수 없습니다", "견적서|초안");
+            gone("relative path", @"ERROR: 급여\3월\명세.pdf", "급여|3월|명세");
+            gone("bare file name", "급여대장.zip 이 안 풀려요", "급여대장");
+            gone("mail", "답은 kim.cs@example.co.kr 로 주세요", "kim.cs|example");
+            gone("phone", "010-1234-5678 / 01098765432 / 02-345-6789", "1234|9876|6789");
+            gone("web address", "https://drive.example.com/d/abc?x=1 에서 받은 파일", "drive|abc");
+            gone("user name alone", "사용자 Gildong 로그인", "gildong");
+            gone("password", @"7z x -pSECRET -- a.zip", "SECRET");
+            string stack = "System.NullReferenceException: 개체 참조\r\n   위치: SparkZip.MainForm.ShowFolder(Node folder)\r\n   위치: System.Windows.Forms.Control.OnClick(EventArgs e)";
+            Check("privacy: stack trace kept", Privacy.Clean(stack, "gildong") == stack, Privacy.Clean(stack, "gildong"));
+            string plain = "한글 이름 파일을 풀면 3번 중 1번은 멈춰요. 2.5GB 정도, 7z.exe 는 켜져 있어요";
+            Check("privacy: plain sentence kept", Privacy.Clean(plain, "gildong") == plain, Privacy.Clean(plain, "gildong"));
+
+            string eng = Privacy.EngineText("ERROR: CRC Failed : 비밀\\급여.xlsx\nERROR: CRC Failed : 다른 이름.txt\n홍길동.txt\nERROR: Can not open output file : Access is denied. : C:\\x\\y.txt");
+            Check("engine text: messages kept", eng.Contains("CRC Failed (2번)") && eng.Contains("Can not open output file") && eng.Contains("Access is denied"), eng);
+            Check("engine text: names dropped", !eng.Contains("급여") && !eng.Contains("비밀") && !eng.Contains("이름.txt") && !eng.Contains("홍길동") && !eng.Contains("y.txt"), eng);
+            string cmd = Privacy.Command(new[] { "x", "-bsp1", "-pSECRET", @"-oC:\나\폴더", "-si이름.tar", "-mx=5", "--", @"C:\나\급여.zip", "-dash이름" });
+            Check("command line: switches only", cmd == "x -bsp1 -p*** -o<가림> -si<가림> -mx=5 -- <이름>.zip <이름>", cmd);
+            Check("unknown ending is not shown", Privacy.Ext("보고서.김철수") == "" && Privacy.Ext("a.kim") == "" && Privacy.Ext("a.ZIP") == ".zip");
+            string sum = ProgressForm.ReportSummary(new RunResult { ExitCode = 2, Error = "ERROR: 무언가 새로운 오류 : 급여.xlsx" });
+            Check("report summary without names", sum == "알 수 없는 오류 (코드 2)", sum);
+        }
+
+        static void LimitTest()
+        {
+            bool prev = Settings.SendErrorReports;
+            try
+            {
+                Settings.SendErrorReports = true;
+                foreach (var f in Pending()) File.Delete(f);
+                string user = Reporter.Save(Guid.NewGuid().ToString(), "operation", Reporter.UserReport, "직접 신고", "", "");
+                File.Move(user, user = Path.Combine(OpLog.PendingDir, "20200101-000000_u1_user.json")); // oldest by name, written now
+                for (int i = 0; i < Reporter.MaxAuto + 15; i++)
+                    File.WriteAllText(Path.Combine(OpLog.PendingDir, "20260101-0000" + i.ToString("00") + "_x_auto.json"), "{}");
+                Reporter.Tidy();
+                var left = Pending().Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToList();
+                Check("limit: newest automatic reports kept", left.Count(x => x.EndsWith("_auto.json")) == Reporter.MaxAuto && left.Contains("20260101-000034_x_auto.json") && !left.Contains("20260101-000014_x_auto.json"), string.Join(",", left));
+                Check("limit: user report not pushed out", File.Exists(user));
+
+                string old = Path.Combine(OpLog.PendingDir, "20260101-000033_x_auto.json");
+                File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-Reporter.MaxDays - 1));
+                string legacy = Path.Combine(OpLog.PendingDir, "20260101-000099_x.json");
+                File.WriteAllText(legacy, "{}");
+                Reporter.Tidy();
+                Check("limit: too old and older-version reports deleted", !File.Exists(old) && !File.Exists(legacy));
+
+                Settings.SendErrorReports = false;
+                Reporter.Tidy();
+                Check("turned off: automatic deleted, user's kept", Pending().Length == 1 && File.Exists(user));
+                Check("turned off: nothing automatic stored", Reporter.Save(Guid.NewGuid().ToString(), "crash", "ui", "x", "", "") == null && Pending().Length == 1);
+                Settings.SendErrorReports = true;
+                File.Delete(user);
+
+                string running = Path.Combine(OpLog.Root, "running");
+                var big = OpLog.Start("x-smart", @"C:\나\급여대장.zip");
+                for (int i = 0; i < 400; i++) big.Write(new string('a', 1000));
+                var file = new DirectoryInfo(running).GetFiles("*.log").OrderByDescending(x => x.LastWriteTimeUtc).First();
+                string head = File.ReadAllLines(file.FullName, Encoding.UTF8)[0];
+                Check("running log has a size limit", file.Length < 230000, file.Length.ToString());
+                Check("running log has no name", !head.Contains("급여대장") && head.Contains(".zip"), head);
+                big.Success();
+
+                for (int i = 0; i < 60; i++) File.WriteAllText(Path.Combine(running, "20260101-0000" + i.ToString("00") + "_999999_x-to_abcdef.log"), "12:00:00.000  SparkZip 1.3.0 | open | 홍길동.zip\n");
+                string stale = Path.Combine(running, "20260101-000000_" + Process.GetCurrentProcess().Id + "_x-to_abcdef.log");
+                File.WriteAllText(stale, "x"); File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddDays(-9));
+                OpLog.CollectAbandoned();
+                Check("abandoned logs: all cleared, reports within the limit", Directory.GetFiles(running, "*.log").Length == 0 && Pending().Length == Reporter.MaxAuto, Pending().Length.ToString());
+                Check("abandoned log of an older version: text not used", Pending().All(f => !File.ReadAllText(f, Encoding.UTF8).Contains("홍길동")));
+            }
+            finally
+            {
+                Settings.SendErrorReports = prev;
+                foreach (var f in Pending()) File.Delete(f);
+            }
+        }
+
+        static void ReportWindowTest(string dir)
+        {
+            foreach (var f in Pending()) File.Delete(f);
+            for (int i = 0; i < 40; i++) Recent.Add("동작 " + i);
+            Check("recent actions: last 30 only", Recent.Text.Split('\n').Length == 30 && !Recent.Text.Contains("동작 9\n") && Recent.Text.Contains("동작 39"));
+
+            Action<ReportForm> wait = w =>
+            {
+                var until = DateTime.UtcNow.AddSeconds(20);
+                while (w.StateText.Contains("보내는 중") && DateTime.UtcNow < until) { Application.DoEvents(); Thread.Sleep(20); }
+            };
+            using (var w = new ReportForm())
+            {
+                w.Typed = @"C:\Users\kim\급여.zip 을 풀면 멈춰요";
+                Check("report window shows what goes along", w.PreviewText.Contains("SparkZip " + Updater.CurrentText) && w.PreviewText.Contains("설정: ") && w.PreviewText.Contains(Environment.MachineName) && w.PreviewText.Contains("동작 39"), w.PreviewText);
+                Check("report window: path already gone in the preview", !w.PreviewText.Contains("급여") && !w.PreviewText.Contains("kim"), w.PreviewText);
+                w.Typed = "큰 파일을 풀면 진행 막대가 90%에서 멈춰요.\r\n다시 하면 될 때도 있어요.";
+                // No server: must be kept, and must not say it was sent.
+                w.Sender = (t, c) => Reporter.SendUserReport(t, c, "http://127.0.0.1:1", null, "http://127.0.0.1:1/api/fix/enroll", 1000);
+                Shot(w, dir, "7-report");
+                w.Send();
+                wait(w);
+                Check("no connection: kept, not called sent", w.StateText.Contains("연결되면 보냅니다") && !w.StateText.Contains("보냈습니다"), w.StateText);
+                Shot(w, dir, "8-report-kept");
+                w.Close();
+            }
+            var p = Pending();
+            string json = p.Length == 1 ? File.ReadAllText(p[0], Encoding.UTF8) : "";
+            Check("user report format", json.Contains("\"kind\":\"operation\"") && json.Contains("\"operation\":\"user-report\"") && json.Contains("\"summary\":\"큰 파일을 풀면") && json.Contains("다시 하면") && json.Contains("동작 39"), json);
+            foreach (var f in p) File.Delete(f);
+            using (var w = new ReportForm("압축 풀기 오류 창"))
+            {
+                w.Sender = (t, c) => Reporter.UserResult.Sent;
+                w.Show(); w.Send(); wait(w);
+                Check("server has it: says sent", w.StateText.StartsWith("보냈습니다"), w.StateText);
+                w.Close();
+            }
+            using (var m = Ui.MessageForm("자료 묶음.zip\n\n압축 파일을 열 수 없습니다. 지원하지 않는 형식이거나 손상된 파일입니다.", SystemIcons.Warning.ToBitmap(), "SparkZip", true, "시험")) { Shot(m, dir, "9-error"); m.Close(); }
+
+            string prevNotice = Settings.LastUpdateNotice;
+            var info = new UpdateInfo { Version = new Version(9, 9, 9) };
+            Settings.LastUpdateNotice = "";
+            Check("new version window: once a day per version", UpdateForm.ShouldAsk(info) && !UpdateForm.ShouldAsk(info) && UpdateForm.ShouldAsk(new UpdateInfo { Version = new Version(9, 9, 10) }));
+            Settings.LastUpdateNotice = prevNotice;
+        }
+
         static string[] Pending() { return Directory.Exists(OpLog.PendingDir) ? Directory.GetFiles(OpLog.PendingDir, "*.json") : new string[0]; }
 
         static void ErrorReportTest(string dir)
@@ -348,6 +509,7 @@ namespace SparkZip
             // A real failing job through the progress window.
             string junk = Path.Combine(dir, "broken.zip");
             File.WriteAllBytes(junk, Encoding.ASCII.GetBytes("PK\u0003\u0004 this is not really a zip file at all"));
+            Check("nothing user-written yet", Pending().All(f => !f.EndsWith("_user.json")));
             using (var pf = new ProgressForm(new List<Job> { new ExtractJob(junk, ExtractMode.Smart) }))
             {
                 var timer = new System.Windows.Forms.Timer { Interval = 8000 };
@@ -357,6 +519,7 @@ namespace SparkZip
                 timer.Stop();
             }
             Check("failed extract job reported", Pending().Length == 3 && Pending().Any(f => File.ReadAllText(f, Encoding.UTF8).Contains("\"operation\":\"x-smart\"")));
+            Check("failed job's report has no file name", Pending().All(f => { string t = File.ReadAllText(f, Encoding.UTF8); return !t.Contains("broken") && !t.Contains(dir.Replace("\\", "\\\\")); }), string.Join("\n", Pending().Select(f => File.ReadAllText(f, Encoding.UTF8))));
 
             // Per-PC certificates (contract v3): a throwaway test CA plays the spark-fix CA.
             var caKey = new System.Security.Cryptography.ECDsaCng(256);
@@ -444,10 +607,13 @@ namespace SparkZip
                 int sent409 = Reporter.SendPending(srv, client, enroll);
                 Check("409 on enrol: new device id and key, then sent", sent409 == 1 && enrolls == e0 + 2 && client.DeviceId != oldId && Pending().Length == 0, "sent=" + sent409 + " enrolls=" + (enrolls - e0) + " err=" + client.LastError);
 
+                var ur = Reporter.SendUserReport("직접 신고 시험", null, srv, client, enroll);
+                Check("user report sent, signed and deleted", ur == Reporter.UserResult.Sent && Pending().Length == 0 && got.Last().Contains("SIGNED") && got.Last().Contains("\"operation\":\"user-report\""), ur + " " + client.LastError);
+
                 bool exportBlocked;
                 using (var k = client.OpenKey())
                 {
-                    try { k.Key.Export(System.Security.Cryptography.CngKeyBlobFormat.EccPrivateBlob); exportBlocked = false; }
+                    try { ((System.Security.Cryptography.ECDsaCng)k).Key.Export(System.Security.Cryptography.CngKeyBlobFormat.EccPrivateBlob); exportBlocked = false; }
                     catch (System.Security.Cryptography.CryptographicException) { exportBlocked = true; }
                 }
                 Check("PC private key cannot be exported", exportBlocked);
@@ -577,6 +743,9 @@ namespace SparkZip
                 bool rejected = false;
                 try { Updater.Download(bad, p => { }, CancellationToken.None); } catch (InvalidDataException) { rejected = true; }
                 Check("update rejects wrong sha256", rejected);
+                rejected = false;
+                try { Updater.Download(new UpdateInfo { Version = info.Version, Url = info.Url, Sha256 = "" }, p => { }, CancellationToken.None); } catch (InvalidDataException) { rejected = true; }
+                Check("update rejects missing sha256", rejected);
 
                 string target = Path.Combine(dir, "update-target");
                 Directory.CreateDirectory(target);
@@ -612,6 +781,8 @@ namespace SparkZip
 
         static void UiSmoke(string dir, string src, List<string> inputs)
         {
+            bool prevAuto = Settings.AutoCheckUpdates;
+            Settings.AutoCheckUpdates = false; // no real update window in the middle of the test
             using (var m = new MainForm(Application.ExecutablePath, null)) { Shot(m, dir, "1-home"); m.Close(); }
             Check("main window (empty)", true);
             string arc = Path.Combine(dir, @"fmt-Zip\테스트 묶음.zip");
@@ -622,6 +793,7 @@ namespace SparkZip
                 Shot(m, dir, "2-browser");
                 m.Close();
             }
+            Settings.AutoCheckUpdates = prevAuto;
             Check("main window (archive)", true);
             using (var c = new CompressDialog(inputs)) { Shot(c, dir, "3-compress"); c.Close(); }
             Check("compress dialog", true);

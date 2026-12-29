@@ -36,6 +36,7 @@ namespace SparkZip
                         Installer.Uninstall(Installer.RunningFrom(Installer.DefaultDir));
                         if (!args.Contains("--quiet")) MessageBox.Show("SparkZip을 제거했습니다.", "SparkZip", MessageBoxButtons.OK, MessageBoxIcon.Information);
                         return 0;
+                    case "--selftest-report": return SelfTest.RunReportOnly(args[1]);
                     case "--selftest": return SelfTest.Run(args.Length > 1 ? args[1] : Path.Combine(Path.GetTempPath(), "SparkZip-selftest"), exe);
                 }
             }
@@ -45,7 +46,8 @@ namespace SparkZip
             Application.ThreadException += (s, e) =>
             {
                 Reporter.Crash(e.Exception, "ui");
-                Ui.Error(null, "예상하지 못한 오류가 났습니다. 오류 기록을 남겼고, 다음에 SparkZip을 실행하면 개발자에게 자동으로 전달됩니다.\n\n" + e.Exception.Message);
+                Ui.ErrorWithReport(null, "예상하지 못한 오류가 났습니다." + (Settings.SendErrorReports ? " 오류 기록을 남겼고, 다음에 SparkZip을 실행하면 자동으로 전달됩니다." : "")
+                    + "\n무엇을 하다가 났는지 알려 주시면 고치는 데 도움이 됩니다.\n\n" + e.Exception.Message, "예상하지 못한 오류 창");
             };
             AppDomain.CurrentDomain.UnhandledException += (s, e) => { var ex = e.ExceptionObject as Exception; if (ex != null) Reporter.Crash(ex, "background"); };
             Reporter.SendPendingInBackground();

@@ -21,6 +21,7 @@
 | `src/SparkZip/ShellIntegration.cs` | 우클릭 메뉴 등록(계단식 메뉴, `SystemFileAssociations`), Win11 전체 메뉴 옵션 |
 | `src/SparkZip/Installer.cs` | 사용자 단위 설치/제거, 시작 메뉴, "앱" 목록 등록 |
 | `src/SparkZip/Program.cs` | 명령 처리, 여러 파일 선택 시 프로세스 합치기(named pipe) |
+| `src/SparkZip/ErrorReports.cs`, `ReportForm.cs`, `Privacy.cs` | 오류 기록과 보관 상한, 「오류 신고」 창, 신고에서 이름과 경로 지우기 |
 | `src/SparkZip/SelfTest.cs` | `SparkZip.exe --selftest <dir>`: 전 형식 왕복, 암호, 분할, 메뉴 등록, 창 스크린샷 |
 
 ## 명령줄
@@ -47,3 +48,5 @@ Linux에서 빌드(실행은 Windows에서):
 tools/fetch-7zip.sh engine
 dotnet build src/SparkZip/SparkZip.csproj -c Release -o out
 ```
+
+신고 부분만 Linux(mono)에서: `SparkZip.exe --selftest-report <dir>`, spark-fix 서버 코드와 끝까지: `bash sparkzip/tests/e2e.sh`

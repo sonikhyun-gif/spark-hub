@@ -154,6 +154,8 @@ namespace SparkZip
                         _sUpdate.Text = "새 버전 " + info.Version.ToString(3) + " 업데이트";
                         _sUpdate.Visible = true;
                         _bUpdate.Text = "업데이트 (새 버전)";
+                        // Asked once a day per version, and never on top of another window of ours.
+                        if (CanFocus && !_dragging && UpdateForm.ShouldAsk(info)) ShowUpdate(info, true);
                     });
             };
         }
@@ -232,6 +234,7 @@ namespace SparkZip
             ListResult r;
             string pw = null;
             bool compound = ArchiveNames.IsCompoundTar(path);
+            Recent.Add("압축 파일 열기");
             var log = OpLog.Start("open", path);
             OpLog.Current = log;
             try
@@ -242,7 +245,7 @@ namespace SparkZip
                 {
                     Cursor = Cursors.Default;
                     pw = Ui.AskPassword(this, path, retry);
-                    if (pw == null) return;
+                    if (pw == null) { log.Success(); return; } // cancelled by the user: nothing to report
                     Cursor = Cursors.WaitCursor;
                     r = SevenZip.List(path, pw);
                     retry = true;
@@ -252,8 +255,8 @@ namespace SparkZip
             finally { Cursor = Cursors.Default; OpLog.Current = null; }
             if (!r.Ok || (r.Entries.Count == 0 && r.ExitCode != 0))
             {
-                log.Fail("압축 파일을 열 수 없음 (" + Path.GetExtension(path) + ")", r.Error);
-                Ui.Error(this, Path.GetFileName(path) + "\n\n압축 파일을 열 수 없습니다. 지원하지 않는 형식이거나 손상된 파일입니다.");
+                log.Fail("압축 파일을 열 수 없음 (" + Privacy.Ext(path) + ")", Privacy.EngineText(r.Error));
+                Ui.ErrorWithReport(this, Path.GetFileName(path) + "\n\n압축 파일을 열 수 없습니다. 지원하지 않는 형식이거나 손상된 파일입니다.", "압축 파일 열기 오류 창");
                 return;
             }
             log.Success();
@@ -382,13 +385,14 @@ namespace SparkZip
             var ctx = new JobContext { Token = System.Threading.CancellationToken.None, Progress = (p, f) => { }, AskPassword = (a, r) => Ui.AskPassword(this, a, r) };
             Cursor = Cursors.WaitCursor;
             RunResult res;
+            Recent.Add("항목 꺼내기");
             var log = OpLog.Start("peek", _archive);
             OpLog.Current = log;
             try { res = job.Execute(ctx); }
             catch (Exception ex) { OpLog.Current = null; log.Fail(ex.GetType().Name + ": " + ex.Message, ex.ToString(), "crash"); throw; }
             finally { Cursor = Cursors.Default; OpLog.Current = null; }
-            if (res.Ok || res.Cancelled || res.WrongPassword) log.Success(); else log.Fail("항목 꺼내기 실패", res.Error);
-            if (!res.Ok) { if (!res.Cancelled) Ui.Error(this, "꺼내지 못했습니다.\n" + res.Error); return null; }
+            if (res.Ok || res.Cancelled || res.WrongPassword) log.Success(); else log.Fail("항목 꺼내기 실패", Privacy.EngineText(res.Error));
+            if (!res.Ok) { if (!res.Cancelled) Ui.ErrorWithReport(this, "꺼내지 못했습니다.\n" + res.Error, "항목 꺼내기 오류 창"); return null; }
             if (job.Password != null) _password = job.Password;
             return nodes.Select(n => Path.Combine(dir, n.Path)).Where(p => File.Exists(p) || Directory.Exists(p)).ToList();
         }
@@ -556,20 +560,20 @@ namespace SparkZip
             CompressWithDialog(files.ToList());
         }
 
-        void ShowUpdate(UpdateInfo known)
+        void ShowUpdate(UpdateInfo known, bool byItself = false)
         {
-            using (var f = new UpdateForm(known)) { f.StartPosition = FormStartPosition.CenterParent; f.ShowDialog(this); }
+            using (var f = new UpdateForm(known) { ByItself = byItself }) { f.StartPosition = FormStartPosition.CenterParent; f.ShowDialog(this); }
         }
 
         void About()
         {
             string ver = typeof(MainForm).Assembly.GetName().Version.ToString(3);
-            MessageBox.Show(this,
+            using (var f = Ui.MessageForm(
                 "SparkZip " + ver + "\n가볍고 빠른 Windows 압축 프로그램\n\n" +
                 "압축: ZIP, 7Z, TAR, TAR.GZ, TAR.BZ2, TAR.XZ\n" +
                 "풀기: 7Z, ZIP, RAR, TAR, GZ, BZ2, XZ, ZST, ISO, CAB, ARJ, LZH, CPIO, RPM, DEB, WIM, DMG, VHD 등\n\n" +
                 "압축 엔진: 7-Zip (Igor Pavlov, GNU LGPL + unRAR 제한)\n7-Zip 소스: https://www.7-zip.org",
-                "SparkZip 정보", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Ui.AppBitmap(32), "SparkZip 정보", false, null)) f.ShowDialog(this);
         }
     }
 }

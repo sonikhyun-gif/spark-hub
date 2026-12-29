@@ -15,7 +15,7 @@ namespace SparkZip
         readonly List<Job> _jobs;
         readonly Label _title, _file, _stats;
         readonly ProgressBar _bar;
-        readonly Button _cancel;
+        readonly Button _cancel, _report;
         readonly TextBox _log;
         readonly CancellationTokenSource _cts = new CancellationTokenSource();
         readonly Stopwatch _watch = new Stopwatch();
@@ -46,12 +46,16 @@ namespace SparkZip
             _cancel = Ui.MakeButton("취소");
             _cancel.Location = new Point(354, 124);
             _cancel.Click += (s, e) => OnCancelOrClose();
+            _report = Ui.MakeButton("오류 신고");
+            _report.Location = new Point(18, 256);
+            _report.Visible = false;
+            _report.Click += (s, e) => ReportForm.Open(this, (_jobs[0].IsExtract ? "압축 풀기" : "압축하기") + " 오류 창");
             _log = new TextBox
             {
                 Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Visible = false,
                 Location = new Point(18, 124), Size = new Size(424, 120), BackColor = Ui.Surface, BorderStyle = BorderStyle.FixedSingle,
             };
-            Controls.AddRange(new Control[] { logo, _title, _file, _bar, _stats, _cancel, _log });
+            Controls.AddRange(new Control[] { logo, _title, _file, _bar, _stats, _cancel, _log, _report });
             CancelButton = _cancel;
 
             _tick = new System.Windows.Forms.Timer { Interval = 100 };
@@ -132,7 +136,8 @@ namespace SparkZip
                 finally { OpLog.Current = null; }
                 if (crash != null) log.Fail(crash.GetType().Name + ": " + crash.Message, crash.ToString(), "crash");
                 else if (r.Ok || r.Cancelled || r.WrongPassword || UserCaused(r)) log.Success();
-                else log.Fail(Friendly(r).Split('\n')[0], r.Error);
+                else log.Fail(ReportSummary(r), Privacy.EngineText(r.Error));
+                Recent.Add((job.IsExtract ? "풀기" : "압축하기") + " (" + job.Operation + "): " + (r.Ok ? "끝남" : r.Cancelled ? "취소" : r.WrongPassword ? "암호 틀림" : "실패"));
                 if (r.Cancelled) { cancelled = true; job.ResultPath = null; break; }
                 if (!r.Ok)
                 {
@@ -158,6 +163,13 @@ namespace SparkZip
             string e = r.Error;
             return e.IndexOf("There is not enough space", StringComparison.OrdinalIgnoreCase) >= 0
                 || e.IndexOf("파일을 찾을 수 없습니다", StringComparison.Ordinal) >= 0;
+        }
+
+        /// <summary>One line saying what kind of failure it was, without file names.</summary>
+        internal static string ReportSummary(RunResult r)
+        {
+            string s = Privacy.EngineText(Friendly(r).Split('\n')[0]);
+            return s.Length == 0 || s[0] == '(' ? "알 수 없는 오류 (코드 " + r.ExitCode + ")" : s;
         }
 
         static string Friendly(RunResult r)
@@ -211,6 +223,7 @@ namespace SparkZip
                 _log.Visible = true;
                 ClientSize = new Size(460, 300);
                 _cancel.Location = new Point(354, 256);
+                _report.Visible = AnyFailed;
             }
             Activate();
         }

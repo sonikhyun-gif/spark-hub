@@ -22,7 +22,7 @@ namespace SparkZip
     /// - The app only holds the CA's public certificate, injected at build time (FixCaCert). Without it
     ///   nothing is enrolled or sent; reports stay on disk.
     /// </summary>
-    public sealed class FixClient
+    public class FixClient
     {
         public const string EnrollUrl = "https://update.sonic.pe.kr/api/fix/enroll";
         const int RenewDays = 30;
@@ -85,7 +85,7 @@ namespace SparkZip
         }
 
         /// <summary>Opens this PC's key, creating it (non-exportable) the first time.</summary>
-        public ECDsaCng OpenKey()
+        public virtual ECDsa OpenKey()
         {
             CngKey key;
             if (CngKey.Exists(KeyName)) key = CngKey.Open(KeyName);
@@ -101,10 +101,12 @@ namespace SparkZip
             return new ECDsaCng(key);
         }
 
+        protected virtual void DeleteKey() { if (CngKey.Exists(KeyName)) using (var k = CngKey.Open(KeyName)) k.Delete(); }
+
         /// <summary>Removes the key and certificate (used by tests and when the identity is reset).</summary>
         public void Reset()
         {
-            try { if (CngKey.Exists(KeyName)) using (var k = CngKey.Open(KeyName)) k.Delete(); } catch { }
+            try { DeleteKey(); } catch { }
             try { if (Directory.Exists(StateDir)) Directory.Delete(StateDir, true); } catch { }
         }
 

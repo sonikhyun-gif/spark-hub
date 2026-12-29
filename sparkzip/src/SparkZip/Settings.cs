@@ -34,8 +34,21 @@ namespace SparkZip
 
         public static bool SendErrorReports { get { return GetBool("SendErrorReports", true); } set { SetBool("SendErrorReports", value); } }
 
+        /// <summary>On/off settings in words, for a report the user writes.</summary>
+        public static string StateText
+        {
+            get
+            {
+                Func<bool, string> on = b => b ? "켜짐" : "꺼짐";
+                string menu; try { menu = on(ShellIntegration.IsRegistered()); } catch { menu = "모름"; }
+                return "우클릭 메뉴 " + menu + ", 새 버전 확인 " + on(AutoCheckUpdates) + ", 오류 자동 보내기 " + on(SendErrorReports)
+                    + ", 같은 이름 " + Overwrite + ", 기본 형식 " + DefaultFormat + " 레벨 " + DefaultLevel;
+            }
+        }
+
         public static bool AutoCheckUpdates { get { return GetBool("AutoCheckUpdates", true); } set { SetBool("AutoCheckUpdates", value); } }
-        public static string LastUpdateCheck { get { return Get("LastUpdateCheck", "") as string ?? ""; } set { Set("LastUpdateCheck", value ?? ""); } }
+        /// <summary>"version|date" of the last new-version window, so each version asks once a day at most.</summary>
+        public static string LastUpdateNotice { get { return Get("LastUpdateNotice", "") as string ?? ""; } set { Set("LastUpdateNotice", value ?? ""); } }
 
         public static OverwriteMode Overwrite
         {

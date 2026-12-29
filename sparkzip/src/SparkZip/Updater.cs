@@ -33,7 +33,6 @@ namespace SparkZip
 
         /// <summary>Fixed update server (the Spark portal behind this domain). Not shown or editable in the app.</summary>
         const string UpdateHost = "update.sonic.pe.kr";
-        static readonly string[] UpdateBases = { "https://" + UpdateHost, "http://" + UpdateHost };
 
         public static Version Current { get { return Assembly.GetExecutingAssembly().GetName().Version; } }
         public static string CurrentText { get { return Current.ToString(3); } }
@@ -100,16 +99,10 @@ namespace SparkZip
             return Parse(Get(api, timeoutMs), api);
         }
 
-        /// <summary>Checks the fixed update server (HTTPS first, then HTTP).</summary>
-        public static UpdateInfo CheckDefault(int timeoutMs = 8000)
+        /// <summary>Checks the fixed update server. HTTPS only: the SHA-256 comes from the same answer, so it must not be changeable on the way.</summary>
+        public static UpdateInfo CheckDefault(int timeoutMs = 6000)
         {
-            Exception last = null;
-            foreach (var b in UpdateBases)
-            {
-                try { return Check(b, timeoutMs); }
-                catch (Exception ex) { last = ex; }
-            }
-            throw last;
+            return Check("https://" + UpdateHost, timeoutMs);
         }
 
         public static bool IsNewer(UpdateInfo info)
@@ -145,8 +138,11 @@ namespace SparkZip
                 if (ct.IsCancellationRequested) throw new OperationCanceledException();
                 if (error != null) throw error;
             }
-            if (!string.IsNullOrEmpty(info.Sha256) && Sha256Of(file) != info.Sha256)
-                throw new InvalidDataException("내려받은 파일이 손상되었습니다 (SHA-256 불일치).");
+            if (string.IsNullOrEmpty(info.Sha256) || Sha256Of(file) != info.Sha256)
+            {
+                try { Directory.Delete(work, true); } catch { }
+                throw new InvalidDataException(string.IsNullOrEmpty(info.Sha256) ? "업데이트 정보에 확인 값이 없어 설치하지 않았습니다." : "내려받은 파일이 손상되었습니다 (SHA-256 불일치).");
+            }
             var head = new byte[2];
             using (var s = File.OpenRead(file)) s.Read(head, 0, 2);
             if (head[0] != 'M' || head[1] != 'Z') throw new InvalidDataException("내려받은 파일이 실행 파일이 아닙니다.");

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Compiles the app's own report code (FixClient, ErrorReports, Privacy) for Linux and runs it against the real spark-fix server code. See e2e.sh. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>SparkZip</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>SYSLIB0014;SYSLIB0057;CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="E2E.cs;../src/SparkZip/FixClient.cs;../src/SparkZip/ErrorReports.cs;../src/SparkZip/Privacy.cs" />
+    <AssemblyMetadata Include="FixCaCert" Value="$(FixCaCert)" />
+  </ItemGroup>
+</Project>

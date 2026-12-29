@@ -116,7 +116,7 @@ namespace SparkZip
 
         public override RunResult Execute(JobContext ctx)
         {
-            OpLog.W("inputs: " + string.Join(" | ", Inputs) + "  ->  " + Options.OutputPath + "  level " + Options.Level
+            OpLog.W("inputs: " + Inputs.Count + "  ->  " + Options.Format + "  level " + Options.Level
                 + (string.IsNullOrEmpty(Options.Password) ? "" : "  (password)") + (string.IsNullOrEmpty(Options.VolumeSize) ? "" : "  split " + Options.VolumeSize));
             ResultPath = Options.OutputPath;
             return Engine.Compress(Inputs, Options, ctx.Progress, ctx.Token);

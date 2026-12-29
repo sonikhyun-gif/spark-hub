@@ -111,6 +111,7 @@ namespace SparkZip
             try { if (File.Exists(ShortcutPath)) File.Delete(ShortcutPath); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\SparkZip", false); } catch { }
+            try { if (Directory.Exists(OpLog.Root)) Directory.Delete(OpLog.Root, true); } catch { }
             if (deleteFolder)
             {
                 string dir = Path.GetDirectoryName(Path.GetFullPath(System.Windows.Forms.Application.ExecutablePath));

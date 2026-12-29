@@ -74,6 +74,42 @@ namespace SparkZip
             MessageBox.Show(owner, text, "SparkZip", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
+        /// <summary>An error message with a "오류 신고" button. <paramref name="context"/> says where the report was opened from.</summary>
+        public static void ErrorWithReport(IWin32Window owner, string text, string context)
+        {
+            using (var f = MessageForm(text, SystemIcons.Warning.ToBitmap(), "SparkZip", owner == null, context)) f.ShowDialog(owner);
+        }
+
+        /// <summary>Height a wrapped text needs. Fonts grow with display scaling and these windows' pixel sizes do not, so measure.</summary>
+        public static int TextHeight(string text, Font font, int width)
+        {
+            return TextRenderer.MeasureText(text, font, new Size(width - 8, 0), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height + 6;
+        }
+
+        /// <summary>Message window with "오류 신고" and "확인", sized to its text.</summary>
+        public static Form MessageForm(string text, Image image, string title, bool noOwner, string context)
+        {
+            var f = new Form();
+            Prepare(f);
+            f.Text = title;
+            f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.MaximizeBox = f.MinimizeBox = false;
+            f.ShowInTaskbar = noOwner;
+            f.StartPosition = noOwner ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent;
+            f.BackColor = Color.White;
+            var pic = new PictureBox { Image = image, SizeMode = PictureBoxSizeMode.Zoom, Location = new Point(18, 18), Size = new Size(32, 32) };
+            int h = Math.Max(32, Math.Min(420, TextHeight(text, Font, 356)));
+            var lbl = new Label { Text = text, Location = new Point(64, 18), Size = new Size(356, h), UseMnemonic = false };
+            f.ClientSize = new Size(440, h + 78);
+            var ok = MakeButton("확인", true); ok.Location = new Point(334, h + 34); ok.DialogResult = DialogResult.OK;
+            var rep = MakeButton("오류 신고"); rep.Location = new Point(18, h + 34);
+            rep.Click += (s, e) => { ReportForm.Open(f, context); };
+            f.Controls.AddRange(new Control[] { pic, lbl, ok, rep });
+            f.AcceptButton = ok; f.CancelButton = ok;
+            f.Shown += (s, e) => { f.Activate(); ok.Focus(); };
+            return f;
+        }
+
         public static Button MakeButton(string text, bool primary = false)
         {
             var b = new Button
