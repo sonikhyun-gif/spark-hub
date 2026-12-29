@@ -25,23 +25,13 @@ import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import com.google.mlkit.genai.common.DownloadStatus
-import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
-import com.google.mlkit.genai.common.audio.AudioSource
-import com.google.mlkit.genai.speechrecognition.SpeechRecognition
-import com.google.mlkit.genai.speechrecognition.SpeechRecognizer
-import com.google.mlkit.genai.speechrecognition.SpeechRecognizerOptions
-import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
-import com.google.mlkit.genai.speechrecognition.speechRecognizerOptions
-import com.google.mlkit.genai.speechrecognition.speechRecognizerRequest
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.FileWriter
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -49,7 +39,6 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,7 +46,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
@@ -77,6 +65,7 @@ class RecSession(val id: String, val noteId: String, val subId: String, val lang
     @Volatile var engine = "starting"   // starting | downloading | advanced | basic | none
     @Volatile var note = ""             // 받아쓰기가 안 될 때의 까닭
     @Volatile var error = ""            // 녹음 자체가 실패한 까닭
+    val trace = CopyOnWriteArrayList<String>()
     val done = CountDownLatch(1)
     private val side = FileWriter(File(dir, "$id.jsonl"), true)
 
@@ -97,8 +86,30 @@ class RecSession(val id: String, val noteId: String, val subId: String, val lang
         line(JSONObject().put("t", t).put("x", x))
     }
 
+    /** 아직 확정되지 않은, 듣고 있는 문장 */
+    fun hear(text: String) {
+        if (partial.isEmpty() && text.isNotBlank()) partialAt = elapsed()
+        partial = text
+    }
+
+    /** 확정된 문장 */
+    fun commit(text: String) {
+        add(if (partial.isEmpty()) elapsed() else partialAt, text)
+        partial = ""
+    }
+
+    fun flushPartial() {
+        if (partial.isNotBlank()) add(partialAt, partial)
+        partial = ""
+    }
+
+    /** 받아쓰기 엔진이 겪은 일을 적어 둔다. 안 될 때 까닭을 화면과 오류 접수에서 볼 수 있게 한다. */
+    fun log(text: String) {
+        if (trace.size < 40) trace.add("${elapsed() / 1000}초 $text")
+    }
+
     fun end() {
-        line(JSONObject().put("end", elapsed()))
+        line(JSONObject().put("end", elapsed()).put("engine", engine).put("note", note).put("trace", trace.joinToString("\n")))
         try { side.close() } catch (e: IOException) { /* 이미 닫힘 */ }
     }
 }
@@ -239,7 +250,7 @@ class RecorderService : Service() {
             val end = SystemClock.elapsedRealtime() + 6000
             while (speech.isActive && SystemClock.elapsedRealtime() < end) Thread.sleep(100)
             speech.cancel()
-            if (s.partial.isNotBlank()) { s.add(s.partialAt, s.partial); s.partial = "" }
+            s.flushPartial()
             toM4a(aac, File(s.dir, s.id + ".m4a"))
             s.end()
             try { wake?.release() } catch (e: Exception) { /* 이미 풀림 */ }
@@ -283,51 +294,43 @@ class RecorderService : Service() {
     }
 
     // ---------- 받아쓰기 ----------
-    private suspend fun pick(s: RecSession, modes: List<Int>): Pair<SpeechRecognizer, Int>? {
-        for (mode in modes) {
-            if (mode == SpeechRecognizerOptions.Mode.MODE_BASIC && Build.VERSION.SDK_INT < 31) continue
-            var c: SpeechRecognizer? = null
-            try {
-                c = SpeechRecognition.getClient(speechRecognizerOptions {
-                    locale = Locale.forLanguageTag(s.lang)
-                    preferredMode = mode
-                })
-                var st = c.checkStatus()
-                if (st == FeatureStatus.DOWNLOADABLE || st == FeatureStatus.DOWNLOADING) {
-                    s.engine = "downloading"
-                    c.download().collect { if (it is DownloadStatus.DownloadFailed) throw it.e }
-                    st = c.checkStatus()
-                }
-                if (st == FeatureStatus.AVAILABLE) return c to mode
-                c.close()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                s.note = e.message ?: e.javaClass.simpleName
-                try { c?.close() } catch (x: Exception) { /* 닫는 중 오류 */ }
-            }
-        }
-        return null
+    // 엔진 순서: 구글 고급(폰 AI) → 구글 기본 → Android 기기 내 인식기. 모두 폰 안에서만 돈다.
+    // 인식은 조용하거나(통화 중 무음 포함) 오류가 나면 스스로 끝나므로, 녹음이 도는 동안에는 계속 다시 건다.
+    // 한 엔진이 거푸 실패하거나 막히면 다음 엔진으로 넘어가고, 끝까지 가면 처음부터 다시 돈다.
+    private suspend fun open(s: RecSession, k: Int): Stt? = when (k) {
+        0 -> MlKitStt.open(s, true)
+        1 -> MlKitStt.open(s, false)
+        else -> PlatformStt.open(s, this)
     }
 
     private suspend fun speechLoop(s: RecSession) {
-        val adv = SpeechRecognizerOptions.Mode.MODE_ADVANCED
-        val basic = SpeechRecognizerOptions.Mode.MODE_BASIC
-        var cur = pick(s, listOf(adv, basic))
-        if (cur == null) { s.engine = "none"; if (s.note.isEmpty()) s.note = "이 기기에서는 받아쓰기를 쓸 수 없습니다."; return }
-        val format = AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
+        var k = 0
+        var cur: Stt? = null
         var fails = 0
+        var misses = 0   // 열리지 않은 엔진 수(연속)
         try {
-            while (true) {
-                val (client, mode) = cur!!
-                s.engine = if (mode == adv) "advanced" else "basic"
+            while (s.running) {
+                if (cur == null) {
+                    cur = open(s, k)
+                    if (cur == null) {
+                        k = (k + 1) % 3
+                        if (++misses >= 3) {   // 셋 다 안 열린다. 모델을 받는 중일 수 있으니 좀 있다가 다시 본다
+                            misses = 0
+                            s.engine = "none"
+                            if (s.note.isEmpty()) s.note = "이 폰에서 쓸 수 있는 받아쓰기를 찾지 못했습니다."
+                            delay(30_000)
+                        }
+                        continue
+                    }
+                    misses = 0; fails = 0
+                }
+                val eng = cur
+                s.engine = eng.name
                 val pipe = ParcelFileDescriptor.createPipe()
                 val out = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
-                val src = AudioSource.fromPfd(pipe[0], AudioSource.Mode.STREAMING, format)
                 val pumping = AtomicBoolean(true)
                 // 녹음 스레드가 넣어 둔 소리를 인식기로 옮긴다. 녹음이 끝나면 남은 것을 다 보내고 닫아, 마지막 말까지 받아쓰게 한다.
-                val pump = thread(name = "rec-feed") {
+                thread(name = "rec-feed") {
                     try {
                         while (pumping.get()) {
                             val b = feed.poll(200, TimeUnit.MILLISECONDS)
@@ -336,54 +339,27 @@ class RecorderService : Service() {
                     } catch (e: Exception) { /* 인식기가 먼저 닫았다 */ }
                     try { out.close() } catch (e: Exception) { /* 이미 닫힘 */ }
                 }
-                var got = false
-                var code = 0
-                try {
-                    client.startRecognition(speechRecognizerRequest { audioSource = src }).collect { r ->
-                        when (r) {
-                            is SpeechRecognizerResponse.PartialTextResponse -> {
-                                if (s.partial.isEmpty() && r.text.isNotBlank()) s.partialAt = s.elapsed()
-                                s.partial = r.text
-                            }
-                            is SpeechRecognizerResponse.FinalTextResponse -> {
-                                s.add(if (s.partial.isEmpty()) s.elapsed() else s.partialAt, r.text)
-                                s.partial = ""
-                                if (r.text.isNotBlank()) { got = true; s.note = "" }
-                            }
-                            is SpeechRecognizerResponse.ErrorResponse -> { code = r.e.errorCode; s.note = r.e.message ?: "받아쓰기 오류 ${r.e.errorCode}" }
-                            else -> {}
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    code = (e as? GenAiException)?.errorCode ?: -1
-                    s.note = e.message ?: e.javaClass.simpleName
-                } finally {
+                val before = s.segs.size
+                val code = try { eng.run(s, pipe[0]) } finally {
                     pumping.set(false)
-                    try { src.close() } catch (e: Exception) { /* 이미 닫힘 */ }
                     try { pipe[0].close() } catch (e: Exception) { /* 이미 닫힘 */ }
                 }
-                // 문장이 확정되기 전에 인식이 끊겼으면 그때까지 들은 것을 남긴다.
-                if (s.partial.isNotBlank()) { s.add(s.partialAt, s.partial); s.partial = "" }
+                s.flushPartial()   // 문장이 확정되기 전에 인식이 끊겼으면 그때까지 들은 것을 남긴다
                 if (!s.running) break
-                // 인식기는 조용하거나(통화 중 무음 포함) 오류가 나면 스스로 끝난다. 녹음이 도는 동안에는 계속 다시 건다.
-                fails = if (got) 0 else fails + 1
+                val got = s.segs.size > before
+                if (got) { fails = 0; s.note = "" } else if (code != 0) fails++
+                if (code != 0) s.log("${eng.name}: ${s.note.ifEmpty { "오류 $code" }}")
                 val blocked = code == GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED || code == GenAiException.ErrorCode.NOT_AVAILABLE ||
-                    code == GenAiException.ErrorCode.NOT_SUPPORTED || code == GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED
-                if (mode == adv && (blocked || fails >= 4)) {
-                    // 폰 AI 방식은 앱이 화면에 없을 때 막힐 수 있다. 그럴 때는 기본 방식으로 바꿔 이어 간다.
-                    val alt = pick(s, listOf(basic))
-                    if (alt != null) { try { client.close() } catch (e: Exception) { /* 닫는 중 오류 */ }; cur = alt; fails = 0 }
+                    code == GenAiException.ErrorCode.NOT_SUPPORTED || code == GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED ||
+                    code == GenAiException.ErrorCode.FEATURE_NOT_FOUND || code == GenAiException.ErrorCode.AICORE_INCOMPATIBLE
+                if (blocked || fails >= 3) {
+                    eng.close(); cur = null
+                    k = (k + 1) % 3
                 }
                 delay(minOf(300L shl minOf(fails, 4), 5000L))
             }
         } finally {
-            val c = cur?.first
-            if (c != null) {
-                try { withTimeoutOrNull(1500) { c.stopRecognition() } } catch (e: Throwable) { /* 이미 멈춤 */ }
-                try { c.close() } catch (e: Exception) { /* 닫는 중 오류 */ }
-            }
+            cur?.close()
         }
     }
 

@@ -14,6 +14,7 @@ const fake = () => {
       if (cmd === 'stop') { if (R.running) { R.running = false; R.pend.push({ id: R.cur.id, noteId: R.cur.noteId, subId: R.cur.subId, at: R.t0, ms: 65000, segs: R.segs.slice() }); } return {}; }
       if (cmd === 'pending') return { list: R.pend.slice() };
       if (cmd === 'ack') { R.pend = R.pend.filter(p => p.id !== req.id); return {}; }
+      if (cmd === 'check') return { text: '기기: 시험' };
       if (cmd === 'file') return { exists: !R.running, path: '/x/' + req.id + '.m4a', size: 10 };
       return {};
     }

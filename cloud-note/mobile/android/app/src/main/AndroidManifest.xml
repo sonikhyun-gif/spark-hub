@@ -41,6 +41,17 @@
         </provider>
     </application>
 
+    <!-- 받아쓰기: 폰에 있는 음성 인식기와 관련 앱이 있는지 볼 수 있게 한다. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <package android:name="com.google.android.aicore" />
+        <package android:name="com.google.android.tts" />
+        <package android:name="com.google.android.as" />
+        <package android:name="com.google.android.googlequicksearchbox" />
+    </queries>
+
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />

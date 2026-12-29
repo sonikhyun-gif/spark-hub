@@ -101,6 +101,7 @@ export const recorder = cap ? {
   read: (id, offset, len) => rcall('read', { id, offset, len }).then(r => r.b64),   // 녹음 파일의 한 부분(base64)
   share: (id, title) => rcall('share', { id, title }),
   remove: id => rcall('remove', { id }),
+  check: lang => rcall('check', { lang }).then(r => r.text),   // 이 폰에서 쓸 수 있는 받아쓰기를 살핀 결과(글)
 } : null;
 // 글을 다른 앱(Claude, Gemini, ChatGPT 등)으로 넘긴다. 휴대폰은 공유 창을 띄우고, 그 밖은 복사해 둔다. 'shared' | 'copied'
 export async function shareText(title, text) {
