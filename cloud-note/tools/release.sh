@@ -76,6 +76,11 @@ echo "== 회귀 검사 =="
 node tools/regress/shapes.mjs | tail -1 | grep -q "모두 통과" && ok "도형 보정" || bad "도형 보정"
 python3 tools/regress/smoke.py && ok "화면" || bad "화면"
 python3 tools/regress/fix_test.py && ok "오류 접수" || bad "오류 접수"
+# 직접 보내는 「오류 신고」와 상한(시험용 CA 와 가짜 서버를 쓰고 실제 서버에는 닿지 않는다)
+python3 -m http.server 18471 --bind 127.0.0.1 -d app >/dev/null 2>&1 & SRV=$!
+sleep 1
+CHROME=${CHROME:-$(command -v google-chrome || true)} node tools/regress/report.mjs http://127.0.0.1:18471/ >/dev/null 2>&1 && ok "오류 신고" || bad "오류 신고 (tools/regress/report.mjs)"
+kill $SRV 2>/dev/null || true
 # 시험이 화면 폴더의 CA 파일을 잠깐 바꾸므로 끝난 뒤에도 prod CA 인지 다시 본다
 [ "$(ca_in_app)" = "$CA" ] || bad "검사 뒤 app/fix-ca.json 이 바뀜"
 

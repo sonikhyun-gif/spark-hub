@@ -3,11 +3,11 @@ import { Ink, PAGE_W, COLOR_ROWS, HL_COLORS, TOOLS, TOOL_ICONS, TEXT_FONT, inkBo
 import { onSync, syncNow, scheduleSync, setBeforeSync } from './sync.js';
 import { driveBegin, drivePoll, driveLoginMobile, driveLoginPc, driveConnected, driveDisconnect, builtinClient, sftpRun } from './cloud.js';
 import { sendToNotion, notionTest } from './notion.js';
-import { platform, openUrl, update, inkText, shareText, recorder } from './bridge.js';
+import { platform, openUrl, update, inkText, shareText, recorder, fixKey } from './bridge.js';
 import { ZoomPad } from './zoom.js';
 import { picking, pickFile, addImage, addAttachment, importPdf, hydrate, saveAttachment, exportImage, printNote, renderNote } from './files.js';
 import { handAvailable, handReady, recognize, inkSig, groupLines } from './hand.js';
-import { fixStart, reportError, noteError, fixFlush } from './fix.js';
+import { fixStart, reportError, noteError, fixFlush, userReport, userReportDraft } from './fix.js';
 import { localAudio, downloadAudio, dropAudio } from './audio.js';
 import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines, readHandImage, makeMinutes, sealAiToken, aiTokenSaved } from './ai.js';
 
@@ -1699,6 +1699,36 @@ if (update) {
     reportError('update-install', new Error(m || '설치 실패'));
     if (samsung) { if (await autoBlockerGuide('업데이트를 설치하지 못했습니다. ' + m)) runUpdate(); }
     else toast('업데이트를 설치하지 못했습니다: ' + m, 6000);
+  });
+}
+
+// ---------- 오류 신고 ----------
+// 사용자가 직접 적어 보내는 신고. 함께 가는 것(버전, 기기, 설정의 켜짐·꺼짐, 최근에 누른 단추 이름)을 같은 창에서 보여 준다.
+if (fixKey) {
+  $('#report-box').hidden = false;
+  const onoff = v => v ? '켜짐' : '꺼짐';
+  const state = () => {
+    const s = loadSettings();
+    return [`저장 위치: ${s.cloud === 'drive' ? 'Google Drive' : s.cloud === 'sftp' ? 'SFTP' : '이 기기만'}`, `동기화 오류: ${statusEl.classList.contains('err') ? '있음' : '없음'}`,
+      `Notion 자동 보내기: ${onoff(s.notion?.auto)}`, `AI 주소 설정: ${onoff(s.ai?.url)}`, `잠금 비밀번호: ${onoff(s.lock)}`,
+      `화면 테마: ${s.theme || '기기 설정'}`, `노트 수: ${notes.length}`, `화면: ${innerWidth}x${innerHeight}`, `녹음 중: ${onoff(live)}`, `인터넷: ${onoff(navigator.onLine)}`].join('\n');
+  };
+  const preview = () => {
+    const r = userReportDraft($('#report-text').value, state());
+    $('#report-preview').textContent = `적은 글: ${r.summary || '(아직 없음)'}\n앱: ${r.app} ${r.version}\n기기: ${r.machine} · ${r.os}\n시각: ${r.time}\n\n[상태]\n${state()}\n\n[최근에 누른 단추]\n${r.log || '(없음)'}`;
+  };
+  $('#btn-report').addEventListener('click', () => { $('#report-text').value = ''; $('#report-state').textContent = ''; preview(); $('#dlg-report').showModal(); });
+  $('#report-text').addEventListener('input', preview);
+  $('#btn-report-send').addEventListener('click', async () => {
+    const text = $('#report-text').value.trim(), b = $('#btn-report-send');
+    if (!text) { toast('어떤 문제인지 한두 줄 적어 주세요.'); return; }
+    b.disabled = true; b.textContent = '보내는 중…';
+    try {
+      const r = await userReport(text, state());
+      $('#report-state').textContent = r === 'sent' ? '보냈습니다.' : '연결되면 보냅니다.';
+      $('#dlg-report').close(); toast(r === 'sent' ? '신고를 보냈습니다.' : '지금은 연결되지 않아 보관했습니다. 연결되면 보냅니다.', 4000);
+    } catch (e) { toast(e.message); }
+    finally { b.disabled = false; b.textContent = '보내기'; }
   });
 }
 

@@ -1,6 +1,9 @@
 package com.sparkhub.cloudnote;
 
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -36,7 +39,7 @@ public class FixPlugin extends Plugin {
 
     /** 앱이 예상 못 한 오류로 죽을 때 기록을 남긴다. 다음 실행 때 화면 쪽이 읽어 신고에 넣는다. */
     static void watchCrashes(Context ctx) {
-        final File f = new File(ctx.getFilesDir(), CRASH_FILE);
+        final File f = new File(ctx.getNoBackupFilesDir(), CRASH_FILE);
         final Thread.UncaughtExceptionHandler before = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
             try (FileOutputStream out = new FileOutputStream(f)) {
@@ -110,16 +113,45 @@ public class FixPlugin extends Plugin {
         }
     }
 
+    /**
+     * 지난 종료 기록(Android 11 이상). 화면이 멈춰서 꺼졌거나(ANR) 네이티브 코드에서 죽은 경우만 한 줄로 돌려준다.
+     * 자바 예외는 watchCrashes 가 이미 남긴다. 본 것의 시각을 적어 두어 같은 기록을 다시 보내지 않는다.
+     */
+    private static String lastExit(Context ctx) {
+        if (Build.VERSION.SDK_INT < 30) return "";
+        SharedPreferences sp = ctx.getSharedPreferences("fix", Context.MODE_PRIVATE);
+        long seen = sp.getLong("exitSeen", -1), newest = seen;
+        String out = "";
+        ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+        for (ApplicationExitInfo x : am.getHistoricalProcessExitReasons(null, 0, 8)) {
+            if (x.getTimestamp() <= seen) continue;
+            newest = Math.max(newest, x.getTimestamp());
+            if (seen < 0 || !out.isEmpty() || !ctx.getPackageName().equals(x.getProcessName())) continue;   // 처음에는 기준 시각만 잡는다
+            int r = x.getReason();
+            if (r != ApplicationExitInfo.REASON_ANR && r != ApplicationExitInfo.REASON_CRASH_NATIVE) continue;
+            String d = x.getDescription();
+            out = "exit: " + (r == ApplicationExitInfo.REASON_ANR ? "ANR" : "native crash") + (d == null ? "" : " " + (d.length() > 300 ? d.substring(0, 300) : d));
+        }
+        if (newest != seen) sp.edit().putLong("exitSeen", Math.max(newest, 0)).apply();
+        return out;
+    }
+
     @PluginMethod
     public void crash(PluginCall call) {
         String text = "";
         try {
-            File f = new File(getContext().getFilesDir(), CRASH_FILE);
-            if (f.exists()) {
-                text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            // 2.3 까지는 filesDir 에 남겼다. 두 곳을 모두 보고, 읽은 것은 지운다.
+            for (File dir : new File[] { getContext().getNoBackupFilesDir(), getContext().getFilesDir() }) {
+                File f = new File(dir, CRASH_FILE);
+                if (!f.exists()) continue;
+                if (text.isEmpty()) text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
                 f.delete();
             }
         } catch (Exception ignored) { }
+        try {
+            String exit = lastExit(getContext());
+            if (text.isEmpty()) text = exit;
+        } catch (Throwable ignored) { }
         call.resolve(new JSObject().put("text", text));
     }
 

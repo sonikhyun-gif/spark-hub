@@ -444,6 +444,8 @@ body{display:flex;flex-direction:column}
 @media (max-width:720px){#sub-panel{padding-bottom:76px}}
 #stt-out{margin:0;padding:10px;border-radius:10px;background:var(--soft);font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto}
 #stt-out[hidden]{display:none}
+#report-preview{margin:6px 0 0;padding:10px;border-radius:10px;background:var(--soft);font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;max-height:200px;overflow:auto}
+#dlg-report summary{font-size:13px;color:var(--mute);cursor:pointer}
 #sub-hint{margin:2px 0 4px;font-size:12px}
 #sub-hint[hidden]{display:none}
 #sub-partial{white-space:pre-wrap}

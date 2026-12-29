@@ -287,7 +287,25 @@
       <div class="row"><button type="button" id="btn-update-check">업데이트 확인</button><span id="update-state"></span></div>
       <div class="row" id="update-security" hidden><button type="button" id="btn-update-security">보안 설정 열기</button><span>설치가 막히면 삼성 「자동 차단」을 꺼 주세요.</span></div>
     </fieldset>
+    <fieldset id="report-box" hidden>
+      <legend>오류 신고</legend>
+      <p class="hint">앱이 이상하게 움직이면 한두 줄 적어 보내 주세요. 노트 내용은 보내지 않습니다.</p>
+      <div class="row"><button type="button" id="btn-report">오류 신고</button><span id="report-state"></span></div>
+    </fieldset>
     <div class="actions"><button value="cancel">닫기</button><button value="save" class="primary">저장</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-report">
+  <form method="dialog">
+    <h2>오류 신고</h2>
+    <label>어떤 문제가 있었나요? <textarea id="report-text" rows="4" maxlength="2000" placeholder="예: 동기화 단추를 눌러도 반응이 없어요"></textarea></label>
+    <p class="hint">이름, 전화번호, 노트 내용은 적지 마세요. 경로와 메일 주소는 보내기 전에 지웁니다.</p>
+    <details open>
+      <summary>함께 보내는 것</summary>
+      <pre id="report-preview"></pre>
+    </details>
+    <div class="actions"><button value="cancel">취소</button><button type="button" id="btn-report-send" class="primary">보내기</button></div>
   </form>
 </dialog>
 
