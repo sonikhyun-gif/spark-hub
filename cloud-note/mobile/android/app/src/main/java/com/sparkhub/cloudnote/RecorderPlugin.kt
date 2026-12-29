@@ -166,6 +166,32 @@ class RecorderPlugin : Plugin() {
         }
     }
 
+    private fun holdService(action: String) {
+        val i = Intent(context, RecorderService::class.java).setAction(action)
+        try {
+            if (RecorderService.alive) context.startService(i)
+            else if (action == RecorderService.ACTION_HOLD) ContextCompat.startForegroundService(context, i)
+        } catch (e: Exception) { /* 백그라운드에서는 시작이 막힐 수 있다. 다음에 앱을 켤 때 이어 올린다 */ }
+    }
+
+    /** 화면을 떠나는 순간: 클라우드에 올리기를 마칠 때까지 앱이 멈추지 않게 붙든다. 화면 쪽이 release 로 푼다. */
+    override fun handleOnPause() {
+        super.handleOnPause()
+        if (holdOnPause) holdService(RecorderService.ACTION_HOLD)
+    }
+
+    @Volatile private var holdOnPause = false
+
+    /** { on } 클라우드가 연결돼 있을 때만 화면을 떠날 때 붙들게 한다. */
+    @PluginMethod
+    fun autoHold(call: PluginCall) { holdOnPause = call.getBoolean("on", false) ?: false; call.resolve() }
+
+    @PluginMethod
+    fun hold(call: PluginCall) { holdService(RecorderService.ACTION_HOLD); call.resolve() }
+
+    @PluginMethod
+    fun release(call: PluginCall) { holdService(RecorderService.ACTION_RELEASE); call.resolve() }
+
     /** { id, lang } 저장된 녹음 파일을 폰 안에서 다시 받아쓰기 시작한다. 원본 파일은 읽기만 한다. */
     @PluginMethod
     fun transcribe(call: PluginCall) {

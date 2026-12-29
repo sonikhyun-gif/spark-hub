@@ -19,7 +19,9 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.SystemClock
@@ -126,8 +128,13 @@ class RecorderService : Service() {
     companion object {
         const val ACTION_START = "com.sparkhub.cloudnote.REC_START"
         const val ACTION_STOP = "com.sparkhub.cloudnote.REC_STOP"
+        const val ACTION_HOLD = "com.sparkhub.cloudnote.SYNC_HOLD"         // 화면을 떠난 뒤에도 클라우드에 올리기를 마칠 때까지 앱을 살려 둔다
+        const val ACTION_RELEASE = "com.sparkhub.cloudnote.SYNC_RELEASE"
+        private const val HOLD_MS = 20 * 60_000L
+        @Volatile var alive = false
         private const val RATE = 16000
         private const val CHANNEL = "rec"
+        private const val CHANNEL_SYNC = "sync"
         private const val NOTE_ID = 4711
 
         @Volatile var session: RecSession? = null
@@ -150,6 +157,8 @@ class RecorderService : Service() {
         when (intent?.action) {
             ACTION_START -> begin(intent)
             ACTION_STOP -> finish()
+            ACTION_HOLD -> hold()
+            ACTION_RELEASE -> release()
             else -> if (session == null) stopSelf()
         }
         return START_NOT_STICKY
@@ -172,6 +181,50 @@ class RecorderService : Service() {
         val speech = scope.launch { speechLoop(s) }
         worker = thread(name = "rec-audio") { record(s, speech) }
     }
+
+    // ---------- 올리기를 마칠 때까지 살려 두기 ----------
+    // 동기화는 앱 화면(웹뷰) 안에서 돈다. 화면을 끄거나 다른 앱으로 가도 이 서비스가 떠 있으면 앱이 멈추지 않아 올리기가 이어진다.
+    // 화면 쪽이 다 올렸다고 알리면 내린다. 알림이 오지 않아도 20분 뒤에는 스스로 내린다.
+    private val main = Handler(Looper.getMainLooper())
+    private var holdWake: PowerManager.WakeLock? = null
+    private val expire = Runnable { release() }
+
+    private fun hold() {
+        main.removeCallbacks(expire)
+        main.postDelayed(expire, HOLD_MS)
+        if (session?.running == true) return   // 녹음 중이면 이미 떠 있다. 녹음이 끝나면 이어서 붙든다
+        try {
+            ServiceCompat.startForeground(this, NOTE_ID, syncNotification(),
+                if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
+        } catch (e: Exception) {
+            release(); return   // 백그라운드에서는 시작이 막힐 수 있다. 다음에 앱을 켤 때 이어 올린다
+        }
+        if (holdWake == null) holdWake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cloudnote:sync")
+        holdWake?.let { if (it.isHeld) it.release(); it.acquire(HOLD_MS) }
+    }
+
+    private fun release() {
+        main.removeCallbacks(expire)
+        holdWake?.let { if (it.isHeld) it.release() }
+        if (session?.running == true) return
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun syncNotification(): Notification {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CHANNEL_SYNC, "클라우드에 올리기", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(this, CHANNEL_SYNC)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("클라우드 노트")
+            .setContentText("노트와 녹음을 클라우드에 올리는 중입니다.")
+            .setOngoing(true).setContentIntent(open)
+            .build()
+    }
+
+    override fun onCreate() { super.onCreate(); alive = true }
 
     private fun finish() {
         val s = session
@@ -257,9 +310,8 @@ class RecorderService : Service() {
             toM4a(aac, File(s.dir, s.id + ".m4a"))
             s.end()
             try { wake?.release() } catch (e: Exception) { /* 이미 풀림 */ }
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             s.done.countDown()
-            stopSelf()
+            main.post { hold() }   // 녹음 파일과 전사가 클라우드에 올라갈 때까지 떠 있는다
         }
     }
 
@@ -367,6 +419,9 @@ class RecorderService : Service() {
     }
 
     override fun onDestroy() {
+        alive = false
+        main.removeCallbacks(expire)
+        holdWake?.let { if (it.isHeld) it.release() }
         session?.running = false
         scope.cancel()
         super.onDestroy()

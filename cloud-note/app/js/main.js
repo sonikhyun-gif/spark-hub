@@ -1182,7 +1182,8 @@ subsBox.addEventListener('click', e => { const b = e.target.closest('button'); i
 function showSub(n) {
   sub = n; subDirty = false;
   const recording = live?.subId === n.id;
-  $('#sub-title').textContent = n.title || KIND[n.kind] || '딸린 노트';
+  $('#sub-title').textContent = (n.title || KIND[n.kind] || '딸린 노트') + (n.by === 'hub' ? ' · 서버가 고침' : '');
+  $('#sub-undo').hidden = !(n.by === 'hub' && n.prevHtml) || recording;
   subText.contentEditable = recording ? 'false' : 'true';
   subText.dataset.empty = recording ? '말하면 여기에 받아쓴 글이 적힙니다. 위 노트에는 계속 필기할 수 있습니다.' : n.kind === 'transcript' ? '받아쓴 내용이 없습니다.' + (n.rec?.why ? '\n\n받아쓰기가 되지 않은 까닭\n' + n.rec.why + '\n\n설정의 「받아쓰기 점검」을 눌러 보세요.' : '') : '';
   subText.replaceChildren(sanitize(recording ? segsHtml(live.segs) : n.html));
@@ -1213,6 +1214,7 @@ async function flushSub() {
   if (!sub || !subDirty) return;
   subDirty = false;
   sub.html = subText.textContent.trim() ? subText.innerHTML : '';
+  sub.by = 'user';   // 사람이 고친 글. 서버 결과가 와도 덮지 않는다
   await saveLocal(sub);
   scheduleSync();
 }
@@ -1291,7 +1293,7 @@ async function pollRx() {
   if (n && !n.deleted) {
     if (r.done && job.segs.length) {
       await addVersion(n);   // 바꾸기 전 글은 버전 기록에 남긴다
-      n.html = segsHtml(job.segs); n.rec = { ...n.rec }; delete n.rec.why;
+      n.html = segsHtml(job.segs); n.by = 'device'; n.rec = { ...n.rec }; delete n.rec.why;
       await saveLocal(n); scheduleSync(1000);
       toast(`다시 받아썼습니다. (${job.segs.length}문장)`, 5000);
       if (!subsOf(n.parent).some(x => x.kind === 'minutes' && x.src === n.id)) minutesFor(n.id);
@@ -1305,6 +1307,14 @@ async function pollRx() {
   }
 }
 subText.addEventListener('input', () => { if (!sub || live?.subId === sub.id) return; subDirty = true; clearTimeout(subTimer); subTimer = setTimeout(flushSub, 800); });
+// 서버 결과를 넣기 전의 글로 되돌린다. 되돌린 글은 직접 고친 글로 쳐서, 서버 결과가 다시 와도 덮이지 않는다.
+$('#sub-undo').addEventListener('click', async () => {
+  const n = sub; if (!n?.prevHtml) return;
+  if (!await confirmBox('서버가 고치기 전의 글로 되돌릴까요? 지금 글은 버전 기록에 남습니다.', '되돌리기')) return;
+  subDirty = false; await addVersion(n);
+  n.html = n.prevHtml; n.by = 'user'; delete n.prevHtml; delete n.prevBy;
+  await saveLocal(n); scheduleSync(1000); showSub(n);
+});
 $('#sub-close').addEventListener('click', closeSub);
 $('#sub-del').addEventListener('click', async () => {
   if (!sub) return;
@@ -1329,7 +1339,7 @@ async function startRec() {
   if (live) { toast('이미 녹음 중입니다. 위의 「녹음 끝내기」로 먼저 끝내 주세요.', 4000); return; }
   dirty = true; await flush();   // 아직 저장한 적 없는 새 노트도 딸린 노트가 붙을 수 있게 저장해 둔다
   const parent = cur, now = Date.now();
-  const t = { id: newId(), parent: parent.id, kind: 'transcript', title: '전사 ' + stamp(now), html: '', strokes: [], createdAt: now, updatedAt: now, rec: { id: newId(), at: now } };
+  const t = { id: newId(), parent: parent.id, kind: 'transcript', title: '전사 ' + stamp(now), html: '', strokes: [], createdAt: now, updatedAt: now, by: 'device', rec: { id: newId(), at: now } };
   try { await recorder.start({ id: t.rec.id, noteId: parent.id, subId: t.id, lang: loadSettings().recLang || 'ko-KR' }); }
   catch (e) { toast(e.message, 6000); return; }
   await saveLocal(t);
@@ -1393,7 +1403,7 @@ async function collectRecs() {
     if (!n || n.deleted) {
       const par = p.noteId ? await getNote(p.noteId) : null;
       if (!par || par.deleted) { await recorder.ack(p.id); continue; }
-      n = { id: p.subId || newId(), parent: p.noteId, kind: 'transcript', title: '전사 ' + stamp(p.at), html: '', strokes: [], createdAt: p.at, updatedAt: p.at };
+      n = { id: p.subId || newId(), parent: p.noteId, kind: 'transcript', title: '전사 ' + stamp(p.at), html: '', strokes: [], createdAt: p.at, updatedAt: p.at, by: 'device' };
     }
     n.html = segsHtml(p.segs); n.rec = { ...n.rec, id: p.id, at: n.rec?.at || p.at, ms: p.ms };
     if (!p.segs.length) {
@@ -1437,7 +1447,7 @@ async function minutesFor(id) {
   try {
     const r = await makeMinutes(body, (i, n) => toast(`회의록을 만드는 중… (${i}/${n})`, 180000));
     const now = Date.now();
-    const m = { id: newId(), parent: t.parent, kind: 'minutes', title: '회의록 ' + stamp(t.rec?.at || t.createdAt), html: minutesHtml(r.text, t), strokes: [], createdAt: now, updatedAt: now, src: t.id };
+    const m = { id: newId(), parent: t.parent, kind: 'minutes', title: '회의록 ' + stamp(t.rec?.at || t.createdAt), html: minutesHtml(r.text, t), strokes: [], createdAt: now, updatedAt: now, src: t.id, by: 'device' };
     await saveLocal(m); scheduleSync(1000);
     await loadList(); renderSubs();
     if (cur?.id === t.parent) showSub(m);
@@ -1471,10 +1481,14 @@ onSync(async ev => {
     error: '동기화 실패: ' + ev.message,
   }[ev.state];
   if (ev.state === 'ok' && ev.message) toast(ev.message, 6000);
+  // 화면을 떠난 뒤에도 올리기가 이어지게 붙들어 둔 것을, 더 올릴 것이 없으면 푼다(실패하면 다음에 켤 때 이어 올린다).
+  if (recorder?.release) { recorder.autoHold(ev.state !== 'off'); if (ev.state === 'off' || ev.state === 'error' || (ev.state === 'ok' && !ev.more)) recorder.release(); }
   if (ev.files && cur) { hydrate(text).then(layout); renderPages(); }
   if (!ev.changed?.length) return;
   await loadList();
   renderSubs();
+  // 열어 둔 전사·회의록이 밖에서 바뀌었으면(서버 결과 등) 고치던 중이 아닐 때 새 글을 보여 준다.
+  if (sub && ev.changed.includes(sub.id) && !subDirty && live?.subId !== sub.id) { const n = await getNote(sub.id); if (n && !n.deleted && n.html !== sub.html) showSub(n); else if (n) Object.assign(sub, n); }
   if (sub && ev.changed.includes(sub.id) && !subDirty && live?.subId !== sub.id) { const n = await getNote(sub.id); if (!n || n.deleted) closeSub(); else showSub(n); }
   if (cur && ev.changed.includes(cur.id)) {
     const n = await getNote(cur.id);

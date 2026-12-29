@@ -3,6 +3,8 @@ import { allMeta, allSummaries, getNote, getMeta, putMeta, putNoteRaw, saveLocal
 import { backend } from './cloud.js';
 import { sendToNotion } from './notion.js';
 import { uploadAudio } from './audio.js';
+import { hubSync } from './hub.js';
+import { recorder } from './bridge.js';
 
 const listeners = new Set();
 export const onSync = fn => listeners.add(fn);
@@ -30,6 +32,7 @@ async function run() {
   try { be = backend(); } catch (e) { emit({ state: 'error', message: e.message }); return; }
   if (!be) { emit({ state: 'off' }); return; }
   emit({ state: 'syncing' });
+  if (document.hidden) recorder?.hold?.();   // 화면이 꺼져 있어도 끝까지 올리게 붙든다
   try {
     await beforeSync();
     const changed = [];
@@ -103,6 +106,14 @@ async function run() {
       if (a.left || a.updates.length) again = true;   // 남은 조각, 또는 방금 적은 조각 수를 곧 이어서 올린다
     } catch (e) { audioErr = e.message || String(e); }
 
+    // 2-3) 통합검색 연동: 결과 파일을 만들어 두고, 채워진 결과를 전사·회의록에 옮긴다.
+    let hubNote = '';
+    try {
+      const h = await hubSync(be, listing);
+      if (h.changed.length) { changed.push(...h.changed); again = true; }
+      hubNote = h.note;
+    } catch (e) { console.error(e); }
+
     // 3) Notion 자동 전송 (이 기기에서 내용을 고친 노트만)
     const s = loadSettings();
     let notionErr = '';
@@ -113,7 +124,7 @@ async function run() {
         try { await sendToNotion(n.id); changed.push(n.id); } catch (e) { notionErr = e.message; }
       }
     }
-    emit({ state: 'ok', at: Date.now(), changed, files: gotFiles, message: notionErr ? 'Notion 전송 실패: ' + notionErr : audioErr && '녹음 파일을 올리지 못했습니다(다음 동기화 때 이어서 올립니다): ' + audioErr });
+    emit({ state: 'ok', at: Date.now(), changed, more: again, files: gotFiles, message: notionErr ? 'Notion 전송 실패: ' + notionErr : audioErr ? '녹음 파일을 올리지 못했습니다(다음 동기화 때 이어서 올립니다): ' + audioErr : hubNote });
   } catch (e) {
     console.error(e);
     emit({ state: 'error', message: e.message || String(e) });

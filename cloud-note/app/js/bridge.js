@@ -105,6 +105,10 @@ export const recorder = cap ? {
   transcribe: (id, lang) => rcall('transcribe', { id, lang }),
   tpoll: from => rcall('tpoll', { from }),
   tcancel: () => rcall('tcancel', {}),
+  // 화면을 떠난 뒤에도 클라우드에 올리기를 마칠 때까지 앱을 살려 둔다.
+  autoHold: on => rcall('autoHold', { on }).catch(() => {}),
+  hold: () => rcall('hold', {}).catch(() => {}),
+  release: () => rcall('release', {}).catch(() => {}),
   check: lang => rcall('check', { lang }).then(r => r.text),   // 이 폰에서 쓸 수 있는 받아쓰기를 살핀 결과(글)
 } : null;
 // 글을 다른 앱(Claude, Gemini, ChatGPT 등)으로 넘긴다. 휴대폰은 공유 창을 띄우고, 그 밖은 복사해 둔다. 'shared' | 'copied'
