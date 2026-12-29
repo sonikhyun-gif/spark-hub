@@ -272,6 +272,12 @@
       <div class="row"><button type="button" id="btn-pin">잠금 비밀번호 설정</button><span id="pin-state"></span></div>
       <label class="check" id="bio-wrap" hidden><input name="bio" type="checkbox"> 잠긴 노트를 지문·얼굴로 열기</label>
     </fieldset>
+    <fieldset id="stt-box" hidden>
+      <legend>녹음 · 받아쓰기</legend>
+      <p class="hint">받아쓰기는 휴대폰 안에서만 처리합니다. 받아쓴 글이 안 나오면 점검을 눌러 주세요. 필요한 모델이 있으면 이때 받기 시작하고, 결과는 오류 접수로도 보냅니다.</p>
+      <div class="row"><button type="button" id="btn-stt-check">받아쓰기 점검</button><span id="stt-state"></span></div>
+      <pre id="stt-out" hidden></pre>
+    </fieldset>
     <fieldset id="update-box" hidden>
       <legend>앱 업데이트</legend>
       <div class="row"><span id="update-version"></span></div>

@@ -19,6 +19,9 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
@@ -89,7 +92,7 @@ class RecorderPlugin : Plugin() {
         for (k in from until all.size) arr.put(JSObject().put("t", all[k].t).put("x", all[k].x))
         call.resolve(o.put("running", true).put("id", s.id).put("noteId", s.noteId).put("subId", s.subId)
             .put("ms", s.elapsed()).put("silenced", s.silenced).put("engine", s.engine).put("note", s.note)
-            .put("error", s.error).put("partial", s.partial).put("segs", arr))
+            .put("error", s.error).put("partial", s.partial).put("segs", arr).put("trace", s.trace.joinToString("\n")))
     }
 
     /** 녹음을 끝낸다. 마지막 말까지 글자로 옮기고 파일을 닫은 뒤 돌아온다. 결과는 pending 으로 받는다. */
@@ -123,7 +126,7 @@ class RecorderPlugin : Plugin() {
                         when {
                             j.has("noteId") -> o.put("noteId", j.optString("noteId")).put("subId", j.optString("subId")).put("at", j.optLong("at"))
                             j.has("x") -> { segs.put(JSObject().put("t", j.optLong("t")).put("x", j.optString("x"))); ms = maxOf(ms, j.optLong("t")) }
-                            j.has("end") -> ms = maxOf(ms, j.optLong("end"))
+                            j.has("end") -> { ms = maxOf(ms, j.optLong("end")); o.put("engine", j.optString("engine")).put("note", j.optString("note")).put("trace", j.optString("trace")) }
                         }
                     }
                 } catch (e: Exception) { /* 읽을 수 있는 데까지만 */ }
@@ -151,6 +154,15 @@ class RecorderPlugin : Plugin() {
     fun file(call: PluginCall) {
         val f = audio(call)
         call.resolve(JSObject().put("exists", f != null).put("path", f?.path ?: "").put("size", f?.length() ?: 0))
+    }
+
+    /** { lang } -> { text } 이 폰에서 어떤 받아쓰기를 쓸 수 있는지 살핀 결과. 받을 모델이 있으면 받기를 걸어 둔다. */
+    @PluginMethod
+    fun check(call: PluginCall) {
+        CoroutineScope(Dispatchers.Default).launch {
+            val text = try { sttCheck(context, call.getString("lang", "ko-KR") ?: "ko-KR") } catch (e: Throwable) { "점검 실패: " + (e.message ?: e.javaClass.simpleName) }
+            call.resolve(JSObject().put("text", text + "\n마이크 권한: " + getPermissionState("mic")))
+        }
     }
 
     /** { id, offset, len } -> { b64 } 녹음 파일의 한 부분. 클라우드에 조각으로 올릴 때 쓴다. */

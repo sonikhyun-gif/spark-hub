@@ -434,7 +434,7 @@ body{display:flex;flex-direction:column}
 #sub-audio{width:calc(100% - 32px);margin:0 16px 6px;height:36px;flex:none}
 #sub-audio[hidden]{display:none}
 #sub-text{flex:1;min-height:0;overflow:auto;padding:4px 16px 12px;font-size:15px;line-height:1.6;outline:0;word-break:break-word;overflow-wrap:anywhere}
-#sub-text:empty::before{content:attr(data-empty);color:var(--mute)}
+#sub-text:empty::before{content:attr(data-empty);color:var(--mute);white-space:pre-wrap}
 #sub-text h2{font-size:17px;margin:.6em 0 .2em}
 #sub-text ul{margin:.2em 0;padding-left:1.4em}
 #sub-partial{flex:none;padding:0 16px 10px;color:var(--mute);font-size:15px}
@@ -442,3 +442,5 @@ body{display:flex;flex-direction:column}
 @media print{#rec-bar,#subs,#sub-panel{display:none!important}}
 /* 폰에서는 아래에 떠 있는 도구 막대가 글을 가리지 않게 띄운다 */
 @media (max-width:720px){#sub-panel{padding-bottom:76px}}
+#stt-out{margin:0;padding:10px;border-radius:10px;background:var(--soft);font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto}
+#stt-out[hidden]{display:none}

@@ -7,7 +7,7 @@ import { platform, openUrl, update, inkText, shareText, recorder } from './bridg
 import { ZoomPad } from './zoom.js';
 import { picking, pickFile, addImage, addAttachment, importPdf, hydrate, saveAttachment, exportImage, printNote, renderNote } from './files.js';
 import { handAvailable, handReady, recognize, inkSig, groupLines } from './hand.js';
-import { fixStart, reportError } from './fix.js';
+import { fixStart, reportError, noteError, fixFlush } from './fix.js';
 import { localAudio, downloadAudio, dropAudio } from './audio.js';
 import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines, readHandImage, makeMinutes, sealAiToken, aiTokenSaved } from './ai.js';
 
@@ -1184,7 +1184,7 @@ function showSub(n) {
   const recording = live?.subId === n.id;
   $('#sub-title').textContent = n.title || KIND[n.kind] || '딸린 노트';
   subText.contentEditable = recording ? 'false' : 'true';
-  subText.dataset.empty = recording ? '말하면 여기에 받아쓴 글이 적힙니다. 위 노트에는 계속 필기할 수 있습니다.' : n.kind === 'transcript' ? '받아쓴 내용이 없습니다.' : '';
+  subText.dataset.empty = recording ? '말하면 여기에 받아쓴 글이 적힙니다. 위 노트에는 계속 필기할 수 있습니다.' : n.kind === 'transcript' ? '받아쓴 내용이 없습니다.' + (n.rec?.why ? '\n\n받아쓰기가 되지 않은 까닭\n' + n.rec.why + '\n\n설정의 「받아쓰기 점검」을 눌러 보세요.' : '') : '';
   subText.replaceChildren(sanitize(recording ? segsHtml(live.segs) : n.html));
   $('#sub-partial').hidden = true;
   $('#sub-minutes').hidden = n.kind !== 'transcript' || recording;
@@ -1298,7 +1298,7 @@ async function pollRec() {
     : r.engine === 'starting' ? '받아쓰기 준비 중…'
     : r.engine === 'downloading' ? '받아쓰기 모델을 받는 중… 녹음은 되고 있습니다.'
     : r.engine === 'none' ? '받아쓰기를 쓸 수 없어 녹음만 합니다. ' + (r.note || '')
-    : r.partial || live.segs.at(-1)?.x || '듣는 중…';
+    : r.partial || live.segs.at(-1)?.x || (r.note ? '받아쓰기가 아직 안 됩니다: ' + r.note : '듣는 중…');
   // 받아쓴 글은 5초마다 전사 노트에 적는다.
   if (live.segs.length > live.saved && Date.now() - liveSaveAt > 5000) {
     liveSaveAt = Date.now(); live.saved = live.segs.length;
@@ -1331,6 +1331,11 @@ async function collectRecs() {
       n = { id: p.subId || newId(), parent: p.noteId, kind: 'transcript', title: '전사 ' + stamp(p.at), html: '', strokes: [], createdAt: p.at, updatedAt: p.at };
     }
     n.html = segsHtml(p.segs); n.rec = { ...n.rec, id: p.id, at: n.rec?.at || p.at, ms: p.ms };
+    if (!p.segs.length) {
+      // 한 줄도 받아쓰지 못했다. 까닭을 전사 노트에 남기고 오류 접수로도 보낸다(녹음 내용은 보내지 않는다).
+      n.rec.why = [p.note, p.trace].filter(Boolean).join('\n').slice(0, 1500) || '받아쓰기 엔진이 아무 글도 내지 않았습니다.';
+      noteError('operation', 'stt-empty', `받아쓴 글 없음 (녹음 ${fmtMs(p.ms)}, 엔진 ${p.engine || '?'}) ${stamp(Date.now())}`, n.rec.why); fixFlush();
+    } else delete n.rec.why;
     await saveLocal(n); await recorder.ack(p.id);
     done.push(n);
   }
@@ -1361,7 +1366,7 @@ async function minutesFor(id) {
   if (minutesBusy.has(id)) { toast('이 전사의 회의록을 만들고 있습니다.'); return; }
   const t = await getNote(id); if (!t) return;
   const body = plain(t);
-  if (body.replace(/\[[\d:]+\]/g, '').replace(/\s/g, '').length < 20) { toast('받아쓴 내용이 거의 없어 회의록은 만들지 않았습니다.', 5000); return; }
+  if (body.replace(/\[[\d:]+\]/g, '').replace(/\s/g, '').length < 20) { toast('받아쓴 내용이 거의 없어 회의록은 만들지 않았습니다. 까닭은 전사 노트에 적어 두었습니다.', 7000); return; }
   minutesBusy.add(id);
   toast('회의록을 만드는 중… 길면 1~2분 걸립니다.', 180000);
   try {
@@ -1375,6 +1380,20 @@ async function minutesFor(id) {
   } catch (e) { toast('회의록을 만들지 못했습니다: ' + e.message + ' 전사 노트의 「회의록 만들기」로 다시 할 수 있습니다.', 9000); }
   finally { minutesBusy.delete(id); }
 }
+
+// 설정의 「받아쓰기 점검」: 이 폰에서 어떤 받아쓰기를 쓸 수 있는지 보여 주고, 같은 내용을 오류 접수로 보낸다.
+$('#stt-box').hidden = !recorder;
+$('#btn-stt-check').addEventListener('click', async () => {
+  const st = $('#stt-state'), out = $('#stt-out'), b = $('#btn-stt-check');
+  b.disabled = true; st.textContent = '살펴보는 중… 1분쯤 걸릴 수 있습니다.';
+  try {
+    const text = await recorder.check(loadSettings().recLang || 'ko-KR');
+    out.textContent = text; out.hidden = false;
+    noteError('operation', 'stt-check', '받아쓰기 점검 ' + new Date().toLocaleString('ko-KR'), text); await fixFlush();
+    st.textContent = '결과를 오류 접수로 보냈습니다.';
+  } catch (e) { st.textContent = '실패: ' + e.message; }
+  b.disabled = false;
+});
 
 // ---------- 동기화 상태 ----------
 const statusEl = $('#sync-status');

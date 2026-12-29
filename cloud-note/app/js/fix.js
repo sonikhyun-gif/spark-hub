@@ -75,6 +75,8 @@ export function noteError(kind, operation, summary, detail = '') {
   q.push({ id: crypto.randomUUID(), app: APP, version: info.version, os: info.os, machine: info.machine, time: isoNow(), kind, operation, summary, detail: cut(detail, 8000), log: '' });
   saveQueue(q);
 }
+// 보관해 둔 것을 지금 보낸다(보통은 다음에 앱을 켤 때 보낸다). 등록이 끝난 뒤에만 된다.
+export const fixFlush = () => (ca && pub ? flush() : Promise.resolve()).catch(() => {});
 export const reportError = (operation, e) => noteError('operation', operation, e?.message || String(e), e?.stack || '');
 if (fixKey) {
   addEventListener('error', ev => noteError('crash', 'script', ev.message || String(ev.error), ev.error?.stack || `${ev.filename || ''}:${ev.lineno || 0}`));
