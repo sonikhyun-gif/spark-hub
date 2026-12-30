@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">클라우드 노트</string>
+    <string name="title_activity_main">클라우드 노트</string>
+    <string name="package_name">com.sparkhub.cloudnote</string>
+    <string name="custom_url_scheme">com.sparkhub.cloudnote</string>
+</resources>
