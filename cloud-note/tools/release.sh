@@ -80,6 +80,7 @@ python3 tools/regress/fix_test.py && ok "오류 접수" || bad "오류 접수"
 python3 -m http.server 18471 --bind 127.0.0.1 -d app >/dev/null 2>&1 & SRV=$!
 sleep 1
 CHROME=${CHROME:-$(command -v google-chrome || true)} node tools/regress/report.mjs http://127.0.0.1:18471/ >/dev/null 2>&1 && ok "오류 신고" || bad "오류 신고 (tools/regress/report.mjs)"
+CHROME=${CHROME:-$(command -v google-chrome || true)} node tools/regress/tips.mjs http://127.0.0.1:18471/ >/dev/null 2>&1 && ok "녹음 중 AI 제안" || bad "녹음 중 AI 제안 (tools/regress/tips.mjs)"
 kill $SRV 2>/dev/null || true
 # 시험이 화면 폴더의 CA 파일을 잠깐 바꾸므로 끝난 뒤에도 prod CA 인지 다시 본다
 [ "$(ca_in_app)" = "$CA" ] || bad "검사 뒤 app/fix-ca.json 이 바뀜"

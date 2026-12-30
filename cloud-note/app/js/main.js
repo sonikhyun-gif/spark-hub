@@ -9,6 +9,7 @@ import { picking, pickFile, addImage, addAttachment, importPdf, hydrate, saveAtt
 import { handAvailable, handReady, recognize, inkSig, groupLines } from './hand.js';
 import { fixStart, reportError, noteError, fixFlush, userReport, userReportDraft } from './fix.js';
 import { localAudio, downloadAudio, dropAudio } from './audio.js';
+import { tipsTick, tipsReset } from './tips.js';
 import { TASKS, AI_URL, runAi, sparkCheck, phoneAiStatus, todoLines, readHandImage, makeMinutes, sealAiToken, aiTokenSaved } from './ai.js';
 
 const $ = s => document.querySelector(s);
@@ -1364,7 +1365,7 @@ async function startRec() {
   try { await recorder.start({ id: t.rec.id, noteId: parent.id, subId: t.id, lang: loadSettings().recLang || 'ko-KR' }); }
   catch (e) { toast(e.message, 6000); return; }
   await saveLocal(t);
-  live = { id: t.rec.id, noteId: parent.id, subId: t.id, segs: [], saved: 0 };
+  live = { id: t.rec.id, noteId: parent.id, subId: t.id, at: now, segs: [], saved: 0 };
   $('#btn-rec').disabled = true;
   if (cur === parent) showSub(t);
   pollRec();
@@ -1381,6 +1382,7 @@ async function pollRec() {
     await collectRecs(); return;
   }
   if (r.segs?.length) live.segs.push(...r.segs);
+  if (loadSettings().recTips !== false && !r.silenced) { const l = live; tipsTick(l, r.ms, () => tipsContext(l.noteId), (items, ms) => addTips(l, items, ms), msg => toast('AI 제안을 받지 못했습니다: ' + msg + ' 녹음과 받아쓰기는 계속됩니다.', 7000)); }
   const here = sub?.id === live.subId;
   if (here) {
     const near = subText.scrollHeight - subText.scrollTop - subText.clientHeight < 80;
@@ -1412,9 +1414,43 @@ $('#rec-stop').addEventListener('click', async () => {
   b.disabled = false;
   await collectRecs();
 });
+// ---------- 녹음 중 AI 제안 ----------
+// 회의를 들으며 AI가 고른 아이디어와 질문을 전사 칸이 아니라 쓰고 있던 노트의 본문에 적는다(묻는 때와 내용은 tips.js).
+// 본문 끝에 「AI 제안 · 녹음 시각」 인용 칸을 하나 두고 그 안에 차례로 덧붙인다. 보통 글이라 고치거나 지울 수 있다.
+const tipsHead = l => 'AI 제안 · ' + stamp(l.at);
+const tipsBlocks = root => [...root.querySelectorAll('blockquote')].filter(b => b.firstElementChild?.textContent.startsWith('AI 제안 · '));
+function tipsContext(noteId) {
+  if (cur?.id !== noteId) return {};
+  const c = text.cloneNode(true); for (const b of tipsBlocks(c)) b.remove();
+  return { title: titleEl.value.trim(), memo: c.innerText.trim() };
+}
+function putTips(root, l, items, ms) {
+  const head = tipsHead(l);
+  let box = tipsBlocks(root).find(b => b.firstElementChild.textContent === head);
+  if (!box) {
+    box = document.createElement('blockquote');
+    box.append(Object.assign(document.createElement('div'), { innerHTML: `<b>${esc(head)}</b>` }));
+    root.append(box, Object.assign(document.createElement('div'), { innerHTML: '<br>' }));   // 칸 아래에 이어 쓸 빈 줄
+  }
+  for (const i of items) box.append(Object.assign(document.createElement('div'), { innerHTML: `<b>${esc(i.k)}</b> [${fmtMs(ms)}] ${esc(i.x)}` }));
+  return box;
+}
+async function addTips(l, items, ms) {
+  if (cur?.id === l.noteId) {
+    const box = putTips(text, l, items, ms); markDirty(); layout();
+    // 노트 끝 가까이를 보고 있었으면 새 제안이 보이게 따라 내린다. 다른 곳을 읽거나 쓰는 중이면 건드리지 않는다.
+    const r = box.getBoundingClientRect(); if (r.bottom > innerHeight && r.bottom - innerHeight < 240 && !sub) box.lastElementChild.scrollIntoView({ block: 'nearest' });
+  } else {
+    const n = await getNote(l.noteId); if (!n || n.deleted) return;
+    const root = document.createElement('div'); root.append(sanitize(n.html));
+    putTips(root, l, items, ms); n.html = root.innerHTML;
+    await saveLocal(n); scheduleSync();
+  }
+  toast(items.map(i => `${i.k}: ${i.x}`).join('\n'), 9000);
+}
 // 끝난 녹음의 받아쓴 글을 전사 노트에 옮겨 적는다. 앱이 꺼져 있던 동안 끝난 녹음도 여기서 되살린다.
 async function collectRecs() {
-  const was = live; live = null;
+  const was = live; live = null; tipsReset();
   clearTimeout(recTimer); recBar.hidden = true; $('#btn-rec').disabled = false;
   let list = [];
   try { list = await recorder.pending(); } catch { /* 다음에 켤 때 다시 본다 */ }
@@ -1535,7 +1571,7 @@ function openSettings() {
   F.driveClientId.value = d.clientId || ''; F.driveClientSecret.value = d.clientSecret || '';
   F.sftpHost.value = f.host || ''; F.sftpPort.value = f.port || 22; F.sftpUser.value = f.user || ''; F.sftpPassword.value = f.password || ''; F.sftpKey.value = f.key || ''; F.sftpDir.value = f.dir || 'cloudnote';
   F.notionToken.value = n.token || ''; F.notionParent.value = n.parent || ''; F.notionAuto.checked = !!n.auto;
-  const a = s.ai || {}; F.aiUrl.value = a.url || ''; F.aiToken.value = ''; F.aiToken.placeholder = aiTokenSaved() ? '저장됨 (바꾸려면 새 암호를 넣으세요)' : ''; F.aiPhoneFirst.checked = a.phoneFirst !== false; aiSettingsState();
+  const a = s.ai || {}; F.aiUrl.value = a.url || ''; F.aiToken.value = ''; F.aiToken.placeholder = aiTokenSaved() ? '저장됨 (바꾸려면 새 암호를 넣으세요)' : ''; F.aiPhoneFirst.checked = a.phoneFirst !== false; F.recTips.checked = s.recTips !== false; $('#rec-tips-wrap').hidden = !recorder; aiSettingsState();
   driveState();
   $('#sftp-state').textContent = platform === 'web' ? 'SFTP는 설치한 앱에서만 쓸 수 있습니다.' : '';
   $('#notion-state').textContent = ''; $('#drive-code').hidden = true;
@@ -1544,7 +1580,7 @@ function openSettings() {
 const sftpForm = () => ({ host: F.sftpHost.value.trim(), port: +F.sftpPort.value || 22, user: F.sftpUser.value.trim(), password: F.sftpPassword.value, key: F.sftpKey.value.trim(), dir: F.sftpDir.value.trim().replace(/\/+$/, '') || 'cloudnote' });
 function collect() {
   const s = loadSettings(), old = s.sftp || {}, f = sftpForm();
-  s.cloud = F.cloud.value; s.theme = F.theme.value; s.bio = F.bio.checked; s.handLang = F.handLang.value;
+  s.cloud = F.cloud.value; s.theme = F.theme.value; s.recTips = F.recTips.checked; s.bio = F.bio.checked; s.handLang = F.handLang.value;
   const d = s.drive || {};
   if ((d.clientId || '') !== F.driveClientId.value.trim() && d.mode !== 'account') Object.assign(d, { refreshToken: null, accessToken: null, folderId: null });
   s.drive = { ...d, clientId: F.driveClientId.value.trim(), clientSecret: F.driveClientSecret.value.trim() };
@@ -1763,6 +1799,6 @@ startupUpdateCheck();
 fixStart();
 // 앱이 다시 떴을 때 녹음이 돌고 있으면 이어서 보여 주고, 그사이 끝난 녹음이 있으면 전사 노트에 옮긴다.
 if (recorder) recorder.poll(0).then(r => {
-  if (r.running) { live = { id: r.id, noteId: r.noteId, subId: r.subId, segs: r.segs || [], saved: 0 }; $('#btn-rec').disabled = true; pollRec(); }
+  if (r.running) { live = { id: r.id, noteId: r.noteId, subId: r.subId, at: Date.now() - (r.ms || 0), segs: r.segs || [], saved: 0 }; $('#btn-rec').disabled = true; pollRec(); }
   else collectRecs();
 }).catch(() => {});
