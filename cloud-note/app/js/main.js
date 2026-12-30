@@ -794,7 +794,17 @@ addEventListener('keydown', e => {
 $('#btn-new').addEventListener('click', newNote);
 $('#btn-back').addEventListener('click', () => history.state?.ed ? history.back() : backToList());
 async function backToList() { await flush(); app.classList.remove('editing'); }
-addEventListener('popstate', backToList);
+// 폰에서는 전사·회의록이 화면을 가득 채워 열린다. 뒤로 가기는 그 창만 닫는다.
+let skipPop = false;
+addEventListener('popstate', () => {
+  if (skipPop) { skipPop = false; return; }
+  if (sub && subPanel.classList.contains('full') && !history.state?.sub) {
+    // 녹음 중 받아쓰는 칸은 닫지 않고 아래로 줄여 노트로 돌아간다.
+    if (live?.subId === sub.id) { setSubFull(false, true); layout(); } else closeSub(true);
+    return;
+  }
+  backToList();
+});
 
 // 더보기 메뉴
 const morePop = $('#more-pop');
@@ -1193,6 +1203,8 @@ function showSub(n) {
   $('#sub-del').hidden = recording;
   $('#sub-share').hidden = true; $('#sub-fetch').hidden = true; clearAudio();
   if (n.rec?.id && !recording) localAudio(n.rec).then(a => { if (sub === n) playAudio(n, a); }).catch(() => {});
+  // 폰: 화면 가득. 다만 녹음 중 받아쓰는 칸은 노트에 계속 적을 수 있게 아래에 두고, 「크게 보기」로 넓힌다.
+  if (subPanel.hidden) setSubFull(narrow() && !(recording && live?.subId === n.id));
   subPanel.hidden = false;
   renderSubs(); layout();
   if (recording) subText.scrollTop = subText.scrollHeight;
@@ -1203,10 +1215,19 @@ async function openSub(id) {
   if (!n || n.deleted) { renderSubs(); return; }
   showSub(n);
 }
-function closeSub() {
+function setSubFull(on, fromPop) {
+  subPanel.classList.toggle('full', on);
+  $('#sub-size').hidden = !narrow();
+  $('#sub-size').textContent = on ? '작게 보기' : '크게 보기';
+  if (on && !history.state?.sub) history.pushState({ ed: 1, sub: 1 }, '');
+  else if (!on && fromPop !== true && history.state?.sub) { skipPop = true; history.back(); }
+}
+$('#sub-size').addEventListener('click', () => { setSubFull(!subPanel.classList.contains('full')); layout(); if (live?.subId === sub?.id) subText.scrollTop = subText.scrollHeight; });
+function closeSub(fromPop) {
   if (!sub) return;
   flushSub();
   sub = null; subPanel.hidden = true; clearAudio();
+  setSubFull(false, fromPop);
   renderSubs(); layout();
 }
 async function flushSub() {

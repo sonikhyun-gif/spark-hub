@@ -53,6 +53,14 @@ for (const [label, vp] of [['phone', { width: 400, height: 860 }], ['pc', { widt
     ok('받아쓴 글은 본문에 안 들어감', !main.includes('안녕하세요') && main.includes('그리고 더 적음'));
     ok('전사 칸에 받아쓴 글', tr.includes('[00:01] 안녕하세요') && tr.includes('[00:20]'));
     ok('전사 칸은 녹음 중 고칠 수 없음', await pg.getAttribute('#sub-text', 'contenteditable') === 'false');
+    // 폰: 녹음 중에는 아래 칸으로 두고 「크게 보기」로 화면 가득, 뒤로 가기는 다시 줄이기만 한다
+    const full = () => pg.evaluate(() => document.querySelector('#sub-panel').classList.contains('full'));
+    ok('녹음 중 전사 칸은 노트를 가리지 않음', !(await full()) && await pg.isVisible('#sub-size'));
+    await pg.click('#sub-size'); await pg.waitForTimeout(300);
+    ok('크게 보기는 화면을 가득 채움', await full() && await pg.evaluate(() => document.querySelector('#sub-text').getBoundingClientRect().height > innerHeight * 0.6));
+    ok('크게 봐도 녹음 막대가 보임', await pg.evaluate(() => { const r = document.querySelector('#rec-stop').getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('#rec-bar') != null; }));
+    await pg.goBack(); await pg.waitForTimeout(300);
+    ok('뒤로 가기는 전사 칸만 줄임', !(await full()) && await pg.isVisible('#sub-panel') && await pg.isVisible('#text'));
     await pg.evaluate(() => { __R.silenced = true; }); await pg.waitForTimeout(900);
     ok('통화 중 안내', (await pg.innerText('#rec-live')).includes('통화 중'));
     await pg.evaluate(() => { __R.silenced = false; __R.segs.push({ t: 40000, x: '견적은 김 과장이 금요일까지 받아 주세요' }); __R.partial = ''; });
